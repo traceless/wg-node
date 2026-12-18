@@ -13,10 +13,11 @@ import (
 
 	"github.com/traceless/wg-node/internal/api"
 	"github.com/traceless/wg-node/internal/core"
+	"github.com/traceless/wg-node/internal/fw"
 	"github.com/traceless/wg-node/internal/store"
 )
 
-const version = "0.1.0-m1"
+const version = "0.2.0-m2"
 
 func main() {
 	cfgPath := flag.String("config", "/etc/wg-node/config.json", "配置文件路径")
@@ -51,6 +52,9 @@ func main() {
 
 	for _, e := range svc.ReconcileAll() {
 		log.Printf("启动对账: %v", e)
+	}
+	if !fw.Available() {
+		log.Printf("警告: 未找到 nft 命令，防火墙规则不会应用")
 	}
 
 	addr := cfg.Server.Listen

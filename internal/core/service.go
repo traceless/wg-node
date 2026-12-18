@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/traceless/wg-node/internal/fw"
 	"github.com/traceless/wg-node/internal/store"
 	"github.com/traceless/wg-node/internal/wg"
 )
@@ -20,8 +21,10 @@ var ErrNotFound = errors.New("对象不存在")
 
 // Service 是业务层入口。
 type Service struct {
-	st *store.Store
-	mu sync.Mutex
+	st    *store.Store
+	mu    sync.Mutex
+	fwOK  bool
+	fwErr error
 }
 
 // New 构造业务层。
@@ -119,8 +122,10 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 		return store.Instance{}, err
 	}
 	if err := applyInstance(inst); err != nil {
+		s.syncFirewall()
 		return inst, err
 	}
+	s.syncFirewall()
 	return inst, nil
 }
 
@@ -146,6 +151,7 @@ func (s *Service) DeleteInstance(name string) error {
 	if !found {
 		return ErrNotFound
 	}
+	s.syncFirewall()
 	return wg.RemoveDevice(name)
 }
 
@@ -190,10 +196,9 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance,
 	if err != nil {
 		return store.Instance{}, err
 	}
-	if err := applyInstance(updated); err != nil {
-		return updated, err
-	}
-	return updated, nil
+	err = applyInstance(updated)
+	s.syncFirewall()
+	return updated, err
 }
 
 // AddClient 新增客户端，返回客户端与它的 .conf 文本。
@@ -261,12 +266,15 @@ func (s *Service) AddClient(instName string, in ClientInput) (store.Client, stri
 	for _, i := range after.Instances {
 		if i.Name == instName {
 			if err := applyInstance(i); err != nil {
+				s.syncFirewall()
 				return cl, "", err
 			}
 			text, err := ClientConf(i, cl)
+			s.syncFirewall()
 			return cl, text, err
 		}
 	}
+	s.syncFirewall()
 	return cl, "", nil
 }
 
@@ -312,9 +320,11 @@ func (s *Service) UpdateClient(instName, id string, in ClientInput) (store.Clien
 	for _, i := range s.st.Snapshot().Instances {
 		if i.Name == instName {
 			err = applyInstance(i)
+			s.syncFirewall()
 			return updated, err
 		}
 	}
+	s.syncFirewall()
 	return updated, nil
 }
 
@@ -343,9 +353,12 @@ func (s *Service) DeleteClient(instName, id string) error {
 	}
 	for _, i := range s.st.Snapshot().Instances {
 		if i.Name == instName {
-			return applyInstance(i)
+			err := applyInstance(i)
+			s.syncFirewall()
+			return err
 		}
 	}
+	s.syncFirewall()
 	return nil
 }
 
@@ -374,9 +387,12 @@ func (s *Service) ToggleClient(instName, id string, disabled bool) error {
 	}
 	for _, i := range s.st.Snapshot().Instances {
 		if i.Name == instName {
-			return applyInstance(i)
+			err := applyInstance(i)
+			s.syncFirewall()
+			return err
 		}
 	}
+	s.syncFirewall()
 	return nil
 }
 
@@ -420,7 +436,38 @@ func (s *Service) ReconcileAll() []error {
 	} else {
 		errs = append(errs, err)
 	}
+	if err := s.syncFirewall(); err != nil {
+		errs = append(errs, err)
+	}
 	return errs
+}
+
+// syncFirewall 重新生成并应用防火墙规则；nft 不可用时静默跳过。
+func (s *Service) syncFirewall() error {
+	cfg := s.st.Snapshot()
+	fw.EnsureForwarding(cfg)
+	err := fw.Apply(cfg)
+	if errors.Is(err, fw.ErrUnavailable) {
+		s.fwOK = false
+		s.fwErr = nil
+		return nil
+	}
+	s.fwOK = err == nil
+	s.fwErr = err
+	return err
+}
+
+// FirewallState 返回防火墙应用状态，供 /system 展示。
+func (s *Service) FirewallState() (available bool, errMsg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !fw.Available() {
+		return false, ""
+	}
+	if s.fwErr != nil {
+		return true, s.fwErr.Error()
+	}
+	return true, ""
 }
 
 // EnforceExpiry 禁用已到期客户端，返回被禁用的数量。
@@ -452,10 +499,12 @@ func (s *Service) EnforceExpiry() (int, error) {
 	for _, i := range s.st.Snapshot().Instances {
 		if touched[i.Name] {
 			if err := applyInstance(i); err != nil {
+				s.syncFirewall()
 				return changed, err
 			}
 		}
 	}
+	s.syncFirewall()
 	return changed, nil
 }
 
