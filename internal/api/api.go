@@ -111,9 +111,10 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	kernel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
 	fwOK, fwErr := s.svc.FirewallState()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version": s.version,
-		"kernel":  strings.TrimSpace(string(kernel)),
-		"os":      "linux",
+		"version":   s.version,
+		"kernel":    strings.TrimSpace(string(kernel)),
+		"os":        "linux",
+		"lan_cidrs": wg.LANSubnets(),
 		"firewall": map[string]any{
 			"available": fwOK,
 			"error":     fwErr,

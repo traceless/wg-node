@@ -39,7 +39,9 @@ func desiredSections(cfg *store.Config) map[string]map[string]string {
 		sec := zonePrefix + i.Name
 		zone := zonePrefix + i.Name
 		input := "REJECT"
-		if i.AllowRouter {
+		// 客户端节点开启「允许上级访问本机内网」时，上级还要能访问本机自身地址，
+		// 因此 input 也要放行，否则访问 LAN 地址会命中 input 链被 REJECT。
+		if i.AllowRouter || (i.Role == "client" && i.AllowUpstream) {
 			input = "ACCEPT"
 		}
 		z := map[string]string{

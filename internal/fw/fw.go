@@ -90,8 +90,8 @@ func writeInput(b *strings.Builder, cfg *store.Config) {
 		}
 	}
 	for _, i := range active(cfg) {
-		if i.AllowRouter {
-			fmt.Fprintf(b, "\t\tiifname \"%s\" accept comment \"%s 允许访问路由器\"\n", i.Name, i.Name)
+		if i.AllowRouter || (i.Role == "client" && i.AllowUpstream) {
+			fmt.Fprintf(b, "\t\tiifname \"%s\" accept comment \"%s 允许访问本机与内网\"\n", i.Name, i.Name)
 			continue
 		}
 		fmt.Fprintf(b, "\t\tiifname \"%s\" ct state established,related accept\n", i.Name)
