@@ -60,12 +60,11 @@ func ParseClientConf(text string) (ImportedClient, error) {
 						}
 					}
 					if ip.To4() != nil {
-						out.Address4 = a
-						if !strings.Contains(a, "/") {
-							out.Address4 = a + "/32"
-						}
+						// 统一收敛为 /32：服务端生成的配置常带 /24，
+						// 直接沿用会与本机其它同网段接口产生路由冲突。
+						out.Address4 = ip.String() + "/32"
 					} else if out.Address6 == "" {
-						out.Address6 = a
+						out.Address6 = ip.String() + "/128"
 					}
 				}
 			case "dns":

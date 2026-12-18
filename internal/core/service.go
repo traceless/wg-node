@@ -4,6 +4,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"sort"
 	"strconv"
@@ -81,6 +82,52 @@ func (f FlexInt) MarshalJSON() ([]byte, error) {
 }
 
 // CreateInstance 新建实例并立即下发。
+// syncDefaultRoute 依据最近握手时间启用或撤销默认路由接管（fail-open）。
+func (s *Service) syncDefaultRoute(i store.Instance) {
+	mark, table := wg.PolicyIDs(i.Name)
+	alive := false
+	if st, err := wg.Status(i.Name); err == nil {
+		for _, p := range st.Peers {
+			if !p.LastHandshake.IsZero() && time.Since(p.LastHandshake) < 150*time.Second {
+				alive = true
+			}
+		}
+	}
+	if alive {
+		if err := wg.EnsurePolicyRouting(i.Name, mark, table); err != nil {
+			log.Printf("[%s] 启用默认路由接管失败: %v", i.Name, err)
+		}
+		return
+	}
+	wg.ClearPolicyRouting(mark, table)
+}
+
+// maybeApplyDefaultRoute 等上游握手成功后再接管默认路由。
+// 上游不可达时直接接管会把整机流量灌进死隧道，导致设备失联，因此握手失败就不启用。
+func (s *Service) maybeApplyDefaultRoute(i store.Instance) {
+	if i.Role != "client" || i.Peer == nil || i.Peer.RouteMode != "default" {
+		return
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, err := wg.Status(i.Name); err == nil {
+			for _, p := range st.Peers {
+				if !p.LastHandshake.IsZero() && time.Since(p.LastHandshake) < 150*time.Second {
+					mark, table := wg.PolicyIDs(i.Name)
+					if err := wg.EnsurePolicyRouting(i.Name, mark, table); err != nil {
+						log.Printf("[%s] 启用默认路由接管失败: %v", i.Name, err)
+					}
+					return
+				}
+			}
+		}
+		time.Sleep(time.Second)
+	}
+	mark, table := wg.PolicyIDs(i.Name)
+	wg.ClearPolicyRouting(mark, table)
+	log.Printf("[%s] 上游 15 秒内未握手，暂不接管默认路由（本机上网不受影响）", i.Name)
+}
+
 // ImportInstance 从标准客户端配置文本创建 role=client 的实例。
 func (s *Service) ImportInstance(conf, name string, allowLAN bool) (store.Instance, error) {
 	parsed, err := ParseClientConf(conf)
@@ -214,6 +261,7 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 		if err := applyInstance(inst); err != nil {
 			return inst, err
 		}
+		go s.maybeApplyDefaultRoute(inst)
 		return inst, nil
 	}
 
@@ -587,6 +635,10 @@ func (s *Service) ReconcileAll() []error {
 		// 每次下发都会让内核重建 WireGuard 的 UDP socket，端口占用时重建失败，
 		// 设备会短暂失去收发能力（表现为隧道"偶尔断开"）。
 		if instanceHealthy(i) {
+			// 健康时也要复核默认路由接管：上游断掉就撤销，避免把整机流量灌进死隧道
+			if i.Role == "client" && i.Peer != nil && i.Peer.RouteMode == "default" {
+				s.syncDefaultRoute(i)
+			}
 			continue
 		}
 		if err := applyInstance(i); err != nil {
