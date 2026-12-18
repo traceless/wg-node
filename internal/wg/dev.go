@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -192,6 +193,15 @@ func SyncAddrs(name string, desired []string) error {
 		if err := netlink.AddrReplace(link, addr); err != nil {
 			return err
 		}
+		// 确保直连路由存在（Address 的 /24 网段），否则回程无路由
+		if addr.IPNet != nil {
+			net := &net.IPNet{IP: addr.IP.Mask(addr.IPNet.Mask), Mask: addr.IPNet.Mask}
+			_ = netlink.RouteReplace(&netlink.Route{
+				LinkIndex: link.Attrs().Index,
+				Dst:       net,
+				Scope:     netlink.SCOPE_LINK,
+			})
+		}
 	}
 	return nil
 }
@@ -212,6 +222,11 @@ func SyncRoutes(name string, desired []string) error {
 	}
 	for _, r := range routes {
 		if r.Dst == nil || r.LinkIndex != link.Attrs().Index {
+			continue
+		}
+		// 内核为接口地址自动生成的直连路由（proto kernel）不能删，
+		// 删掉后隧道的回程流量会按默认路由发到 WAN，表现为"能连不能上"。
+		if r.Protocol == unix.RTPROT_KERNEL {
 			continue
 		}
 		if !want[r.Dst.String()] {
@@ -249,6 +264,28 @@ func SetDown(name string) error {
 		return nil
 	}
 	return netlink.LinkSetDown(link)
+}
+
+// RouteExists 判断到指定网段、经指定接口的路由是否存在。
+func RouteExists(name, cidr string) bool {
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return false
+	}
+	_, dst, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return false
+	}
+	routes, err := netlink.RouteList(link, netlink.FAMILY_V4)
+	if err != nil {
+		return false
+	}
+	for _, r := range routes {
+		if r.Dst != nil && r.Dst.String() == dst.String() {
+			return true
+		}
+	}
+	return false
 }
 
 // Status 读取设备运行态。

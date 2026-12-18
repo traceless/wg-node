@@ -516,6 +516,12 @@ func instanceHealthy(i store.Instance) bool {
 		if err != nil || !sameIPv4(actual, i.Address4) {
 			return false
 		}
+		// 直连路由缺失时必须重新下发，否则回程流量会走到 WAN
+		if _, subnet, err := net.ParseCIDR(i.Address4); err == nil {
+			if !wg.RouteExists(i.Name, subnet.String()) {
+				return false
+			}
+		}
 	}
 	if up, err := wg.LinkUp(i.Name); err == nil && !up {
 		return false
@@ -638,6 +644,11 @@ func applyInstance(i store.Instance) error {
 		return err
 	}
 	var routes []string
+	// 隧道自身网段必须在期望集合里，否则会被当成多余路由删除，
+	// 导致回程流量走默认路由（发到 WAN）而不是隧道。
+	if _, subnet, err := net.ParseCIDR(i.Address4); err == nil {
+		routes = append(routes, subnet.String())
+	}
 	for _, cl := range i.Clients {
 		if cl.Disabled {
 			continue
