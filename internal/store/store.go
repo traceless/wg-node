@@ -80,6 +80,7 @@ type Instance struct {
 	NAT            bool     `json:"nat"`
 	AllowRouter    bool     `json:"allow_router"`
 	IsolateClients bool     `json:"isolate_clients"`
+	AllowLAN       bool     `json:"allow_lan"`
 	Clients        []Client `json:"clients,omitempty"`
 	Peer           *Peer    `json:"peer,omitempty"`
 }

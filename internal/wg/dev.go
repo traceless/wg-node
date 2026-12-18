@@ -229,6 +229,10 @@ func SyncRoutes(name string, desired []string) error {
 		if r.Protocol == unix.RTPROT_KERNEL {
 			continue
 		}
+		// 只管理主表路由，策略路由表（客户端全局接管）不能动
+		if r.Table != unix.RT_TABLE_MAIN {
+			continue
+		}
 		if !want[r.Dst.String()] {
 			if err := netlink.RouteDel(&r); err != nil {
 				return err
@@ -296,7 +300,7 @@ func EnsurePolicyRouting(name string, mark, table int) error {
 	}
 	r1 := netlink.NewRule()
 	r1.Family = netlink.FAMILY_V4
-	r1.Priority = 10000 + table%1000
+	r1.Priority = policyBase(table)
 	r1.Invert = true
 	r1.Mark = uint32(mark)
 	fullMask := uint32(0xffffffff)
@@ -307,7 +311,7 @@ func EnsurePolicyRouting(name string, mark, table int) error {
 	}
 	r2 := netlink.NewRule()
 	r2.Family = netlink.FAMILY_V4
-	r2.Priority = 10001 + table%1000
+	r2.Priority = policyBase(table) + 1
 	r2.Table = unix.RT_TABLE_MAIN
 	r2.SuppressPrefixlen = 0
 	return ensureRule(r2)
@@ -329,12 +333,18 @@ func ensureRule(r *netlink.Rule) error {
 	return nil
 }
 
+// policyBase 返回某路由表对应的规则起始优先级，成对占用 base 与 base+1。
+func policyBase(table int) int { return 10000 + (table%800)*2 }
+
 // ClearPolicyRouting 删除该接口的策略路由规则与表。
 func ClearPolicyRouting(mark, table int) {
+	base := policyBase(table)
 	rules, err := netlink.RuleList(netlink.FAMILY_V4)
 	if err == nil {
 		for _, r := range rules {
-			if r.Table == table || (r.Mark == uint32(mark) && r.Invert) {
+			// 两条成对规则（not fwmark / suppress_prefixlength）必须一起删，
+			// 只删前一条会留下 suppress 规则，导致主表默认路由被抑制、整机断网。
+			if r.Priority == base || r.Priority == base+1 {
 				_ = netlink.RuleDel(&r)
 			}
 		}

@@ -63,8 +63,11 @@ func desiredSections(cfg *store.Config) map[string]map[string]string {
 		}
 
 		out[sec+"_to_wan"] = map[string]string{"type": "forwarding", "src": zone, "dest": "wan"}
-		out[sec+"_to_lan"] = map[string]string{"type": "forwarding", "src": zone, "dest": "lan"}
-		out["lan_to_"+sec] = map[string]string{"type": "forwarding", "src": "lan", "dest": zone}
+		// 客户端角色默认不允许上级访问本机内网；服务端角色保持双向放行
+		if i.Role != "client" || i.AllowLAN {
+			out[sec+"_to_lan"] = map[string]string{"type": "forwarding", "src": zone, "dest": "lan"}
+			out["lan_to_"+sec] = map[string]string{"type": "forwarding", "src": "lan", "dest": zone}
+		}
 	}
 	return out
 }

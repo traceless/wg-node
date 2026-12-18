@@ -59,6 +59,7 @@ function newInstanceModal(ctx) {
 	const cEp = el('input', { class: 'form-control wgn-mono', placeholder: 'vpn.example.com:51820' });
 	const cAllowed = el('input', { class: 'form-control wgn-mono', value: '0.0.0.0/0' });
 	const cKa = el('input', { class: 'form-control wgn-mono', value: '25' });
+	const cLan = el('input', { class: 'form-check-input', type: 'checkbox' });
 
 	const toggle = (input, label) => el('label', { class: 'form-check form-switch' }, [
 		input,
@@ -81,6 +82,11 @@ function newInstanceModal(ctx) {
 		field(t('上级 Endpoint', 'Upstream endpoint'), cEp, t('host:port', 'host:port')),
 		field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('0.0.0.0/0 表示全部流量走隧道（自动配置策略路由）', '0.0.0.0/0 routes all traffic through the tunnel')),
 		field(t('保活间隔', 'Keepalive'), cKa, t('秒，0 表示关闭', 'seconds, 0 disables')),
+		el('label', { class: 'form-check form-switch' }, [
+			cLan,
+			el('span', { class: 'form-check-label' }, [t('允许上级访问本机内网', 'Allow upstream to reach this LAN')]),
+		]),
+		el('div', { class: 'form-hint' }, [t('开启后还需在上级节点把本机内网网段（如 192.168.5.0/24）加入本客户端 peer 的 AllowedIPs，并在本机填写包含该网段的 AllowedIPs。', 'Also add this LAN subnet to this peer on the upstream server, and include it in AllowedIPs here.')]),
 	]);
 
 	role.addEventListener('change', () => {
@@ -113,6 +119,7 @@ function newInstanceModal(ctx) {
 				body.address4 = cAddr.value.trim();
 				if (cPriv.value.trim())
 					body.private_key = cPriv.value.trim();
+				body.allow_lan = cLan.checked;
 				body.peer = {
 					public_key: cPub.value.trim(),
 					preshared_key: cPsk.value.trim(),

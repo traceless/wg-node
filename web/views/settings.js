@@ -28,6 +28,8 @@ export default async function settingsView(ctx) {
 		const cEp = el('input', { class: 'form-control wgn-mono', value: p.endpoint || '', placeholder: 'host:port' });
 		const cAllowed = el('input', { class: 'form-control wgn-mono', value: (p.allowed_ips || []).join(', ') });
 		const cKa = el('input', { class: 'form-control wgn-mono', value: String(p.keepalive || 25) });
+		const cLan = el('input', { class: 'form-check-input', type: 'checkbox' });
+		cLan.checked = !!inst.allow_lan;
 
 		const saveBtn = el('button', { class: 'btn btn-primary' }, [t('保存', 'Save')]);
 		saveBtn.addEventListener('click', async () => {
@@ -35,6 +37,7 @@ export default async function settingsView(ctx) {
 			try {
 				await api.put('/instances/' + name, {
 					enabled: cEnabled.checked,
+					allow_lan: cLan.checked,
 					address4: cAddr.value.trim(),
 					mtu: Number(cMtu.value.trim()) || 0,
 					private_key: cPriv.value.trim(),
@@ -81,6 +84,7 @@ export default async function settingsView(ctx) {
 					field(t('上级 Endpoint', 'Upstream endpoint'), cEp),
 					field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('包含 0.0.0.0/0 时自动配置 fwmark 策略路由', 'Includes 0.0.0.0/0 enables policy routing')),
 					field(t('保活间隔', 'Keepalive'), cKa),
+					switchRow(cLan, t('允许上级访问本机内网', 'Allow upstream to reach this LAN'), t('同时在上级节点把本机内网网段加入本 peer 的 AllowedIPs', 'Also add this LAN subnet to this peer upstream')),
 					saveBtn,
 				],
 			}),

@@ -43,6 +43,7 @@ type InstanceInput struct {
 	NAT         bool        `json:"nat"`
 	AllowRouter bool        `json:"allow_router"`
 	Isolate     bool        `json:"isolate_clients"`
+	AllowLAN    bool        `json:"allow_lan"`
 	Enabled     *bool       `json:"enabled"`
 	Peer        *store.Peer `json:"peer"`
 	PrivateKey  string      `json:"private_key"`
@@ -163,6 +164,7 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 			Address4:   in.Address4,
 			MTU:        mtu,
 			DNS:        in.DNS,
+			AllowLAN:   in.AllowLAN,
 			Peer:       &peer,
 		}
 		if err := s.st.Update(func(c *store.Config) error {
@@ -279,6 +281,9 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance,
 				i.Enabled = *in.Enabled
 			}
 			// 客户端角色的上游参数允许整体更新
+			if i.Role == "client" {
+				i.AllowLAN = in.AllowLAN
+			}
 			if i.Role == "client" && in.Peer != nil {
 				peer := *in.Peer
 				if len(peer.AllowedIPs) == 0 {

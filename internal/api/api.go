@@ -329,6 +329,7 @@ type instanceDTO struct {
 	NAT         bool        `json:"nat"`
 	AllowRouter bool        `json:"allow_router"`
 	Isolate     bool        `json:"isolate"`
+	AllowLAN    bool        `json:"allow_lan"`
 	PublicKey   string      `json:"public_key"`
 	PrivateKey  string      `json:"private_key"`
 	Peer        *store.Peer `json:"peer,omitempty"`
@@ -341,6 +342,7 @@ func toInstanceDTO(i store.Instance) instanceDTO {
 		Name: i.Name, Role: i.Role, Enabled: i.Enabled, ListenPort: i.ListenPort,
 		Address4: i.Address4, Address6: i.Address6, MTU: i.MTU, DNS: i.DNS,
 		Endpoint: i.Endpoint, NAT: i.NAT, AllowRouter: i.AllowRouter, Isolate: i.IsolateClients,
+		AllowLAN:    i.AllowLAN,
 		ClientCount: len(i.Clients), Clients: []clientDTO{},
 		PrivateKey: i.PrivateKey, Peer: i.Peer,
 	}
