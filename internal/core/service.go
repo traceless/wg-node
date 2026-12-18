@@ -51,9 +51,30 @@ type ClientInput struct {
 	Name          string   `json:"name"`
 	AllowedIPs    string   `json:"allowed_ips"`
 	DNS           string   `json:"dns"`
-	Expires       int64    `json:"expires"`
+	Expires       FlexInt  `json:"expires"`
 	RemoteSubnets []string `json:"remote_subnets"`
 	MTU           string   `json:"mtu"`
+}
+
+// FlexInt 兼容 JSON 里的数字与字符串（前端日期控件传的是字符串）。
+type FlexInt int64
+
+func (f *FlexInt) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(string(b), "\"")
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return fmt.Errorf("无效的整数: %s", string(b))
+	}
+	*f = FlexInt(v)
+	return nil
+}
+
+func (f FlexInt) MarshalJSON() ([]byte, error) {
+	return []byte(strconv.FormatInt(int64(f), 10)), nil
 }
 
 // CreateInstance 新建实例并立即下发。
@@ -259,7 +280,7 @@ func (s *Service) AddClient(instName string, in ClientInput) (store.Client, stri
 		ClientDNS:        in.DNS,
 		ClientMTU:        in.MTU,
 		RemoteSubnets:    in.RemoteSubnets,
-		Expires:          in.Expires,
+		Expires:          int64(in.Expires),
 	}
 	if err := s.st.Update(func(c *store.Config) error {
 		for idx := range c.Instances {
@@ -316,7 +337,7 @@ func (s *Service) UpdateClient(instName, id string, in ClientInput) (store.Clien
 				cl.ClientDNS = in.DNS
 				cl.ClientMTU = in.MTU
 				cl.RemoteSubnets = in.RemoteSubnets
-				cl.Expires = in.Expires
+				cl.Expires = int64(in.Expires)
 				updated = *cl
 				return nil
 			}

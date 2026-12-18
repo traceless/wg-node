@@ -1,4 +1,4 @@
-import { card, field, toast, el } from '../ui.js';
+import { card, table, badge, field, toast, el } from '../ui.js';
 
 export default async function systemView(ctx) {
 	const { api, t } = ctx;
@@ -21,6 +21,66 @@ export default async function systemView(ctx) {
 					: t('未检测到 nft，规则不会应用', 'nft not found, rules are not applied'),
 			]),
 		]),
+	});
+
+	// ---- 自检与修复 ----
+	const issuesBox = el('div', { class: 'mt-3' }, [
+		el('div', { class: 'text-secondary' }, [t('尚未运行自检', 'Not checked yet')]),
+	]);
+
+	function renderIssues(list) {
+		if (!list.length) {
+			issuesBox.replaceChildren(el('div', { class: 'alert alert-success mb-0' }, [
+				t('未发现问题', 'No issues found'),
+			]));
+			return;
+		}
+		issuesBox.replaceChildren(table(
+			[t('级别', 'Level'), t('范围', 'Scope'), t('说明', 'Detail'), t('可修复', 'Fixable')],
+			list.map(it => [
+				badge(it.level === 'error' ? t('错误', 'error') : t('提示', 'warning'), it.level === 'error' ? 'red' : 'orange'),
+				el('span', { class: 'wgn-mono' }, [it.scope || 'system']),
+				el('span', { class: 'small' }, [it.detail || it.code]),
+				it.fixable ? badge(t('是', 'yes'), 'green') : el('span', { class: 'text-secondary small' }, ['—']),
+			]),
+		));
+	}
+
+	const checkBtn = el('button', { class: 'btn btn-outline-secondary me-2' }, [t('运行自检', 'Run check')]);
+	const repairBtn = el('button', { class: 'btn btn-primary' }, [t('一键修复', 'Repair')]);
+
+	checkBtn.addEventListener('click', async () => {
+		checkBtn.disabled = true;
+		try {
+			const res = await api.get('/system/check');
+			renderIssues(res.issues || []);
+		} catch (e) {
+			toast(e.message || String(e), 'danger');
+		} finally {
+			checkBtn.disabled = false;
+		}
+	});
+
+	repairBtn.addEventListener('click', async () => {
+		repairBtn.disabled = true;
+		try {
+			const res = await api.post('/system/repair', {});
+			renderIssues(res.issues || []);
+			const n = (res.fixed || []).length;
+			toast(n ? t('已尝试修复，仍有 ' + n + ' 项失败', 'Repair attempted, ' + n + ' failures') : t('修复完成', 'Repair done'), n ? 'warning' : 'success');
+		} catch (e) {
+			toast(e.message || String(e), 'danger');
+		} finally {
+			repairBtn.disabled = false;
+		}
+	});
+
+	const checkCard = card({
+		class: 'mt-3',
+		title: t('配置自检', 'Configuration check'),
+		subtitle: t('对比配置与内核实际状态', 'Compare config with kernel state'),
+		actions: [checkBtn, repairBtn],
+		body: [issuesBox],
 	});
 
 	const oldPass = el('input', { class: 'form-control', type: 'password', autocomplete: 'current-password' });
@@ -62,5 +122,5 @@ export default async function systemView(ctx) {
 		]),
 	});
 
-	return el('div', {}, [info, passCard, help]);
+	return el('div', {}, [info, checkCard, passCard, help]);
 }

@@ -116,5 +116,72 @@ export default async function settingsView(ctx) {
 		],
 	});
 
-	return el('div', {}, [basic, danger]);
+	function exportBackup() {
+		api.get('/instances/' + name + '/backup').then((res) => {
+			const d = new Date();
+			const p2 = (x) => (x < 10 ? '0' : '') + x;
+			const fname = 'wg-node-' + name + '-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '.json';
+			const a = el('a', {
+				href: 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(res.backup, null, 2)),
+				download: fname,
+			});
+			document.body.append(a);
+			a.click();
+			a.remove();
+			toast(t('已导出备份', 'Backup exported'), 'success');
+		}).catch((e) => toast(e.message || String(e), 'danger'));
+	}
+
+	function showRestore() {
+		const ta = el('textarea', { class: 'form-control wgn-conf', rows: 10, placeholder: t('粘贴备份 JSON', 'Paste backup JSON') });
+		ta.value = '';
+		const file = el('input', { type: 'file', accept: '.json,application/json', class: 'form-control mt-2' });
+		file.addEventListener('change', () => {
+			const f = file.files && file.files[0];
+			if (!f) return;
+			const reader = new FileReader();
+			reader.onload = () => { ta.value = String(reader.result || ''); };
+			reader.readAsText(f);
+		});
+		const btn = el('button', { class: 'btn btn-danger' }, [t('覆盖恢复', 'Restore')]);
+		const m = modal({
+			title: t('恢复备份', 'Restore backup') + ' · ' + name,
+			size: 'modal-lg',
+			body: [
+				el('p', { class: 'text-secondary' }, [t('将覆盖当前实例的设置与全部客户端。', 'This overwrites current settings and all clients.')]),
+				file,
+				ta,
+			],
+			footer: [el('button', { class: 'btn btn-link', onclick: () => m.close() }, [t('取消', 'Cancel')]), btn],
+		});
+		btn.addEventListener('click', async () => {
+			btn.disabled = true;
+			try {
+				const raw = JSON.parse(ta.value || '{}');
+				const backup = raw.backup ? raw.backup : raw;
+				await api.post('/instances/' + name + '/backup', { backup });
+				m.close();
+				toast(t('已恢复', 'Restored'), 'success');
+				render();
+			} catch (e) {
+				toast(e.message || String(e), 'danger');
+			} finally {
+				btn.disabled = false;
+			}
+		});
+	}
+
+	const backupCard = card({
+		class: 'mt-3',
+		title: t('备份与恢复', 'Backup & restore'),
+		body: [
+			el('p', { class: 'text-secondary' }, [t('备份包含服务器私钥与全部客户端私钥，请妥善保管。', 'The backup contains server and client private keys.')]),
+			el('div', { class: 'btn-list' }, [
+				el('button', { class: 'btn btn-outline-secondary', onclick: exportBackup }, [t('导出备份', 'Export')]),
+				el('button', { class: 'btn btn-outline-secondary', onclick: showRestore }, [t('恢复备份', 'Restore')]),
+			]),
+		],
+	});
+
+	return el('div', {}, [basic, backupCard, danger]);
 }

@@ -55,6 +55,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case len(parts) == 1 && parts[0] == "system":
 		s.system(w, r)
+	case len(parts) == 2 && parts[0] == "system":
+		s.systemAction(w, r, parts[1])
 	case len(parts) == 1 && parts[0] == "instances":
 		s.instances(w, r)
 	case len(parts) >= 2 && parts[0] == "instances":
@@ -148,6 +150,8 @@ func (s *Server) instance(w http.ResponseWriter, r *http.Request, name string, r
 		return
 	}
 	switch rest[0] {
+	case "backup":
+		s.backup(w, r, name)
 	case "status":
 		st, err := s.svc.Status(name)
 		if err != nil {
@@ -233,6 +237,62 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request, name string, re
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "method", "方法不支持")
+	}
+}
+
+// ---------- 系统级动作 ----------
+
+func (s *Server) systemAction(w http.ResponseWriter, r *http.Request, action string) {
+	switch action {
+	case "check":
+		if r.Method != http.MethodGet {
+			writeErr(w, http.StatusMethodNotAllowed, "method", "方法不支持")
+			return
+		}
+		issues := core.SortedIssues(s.svc.Check())
+		writeJSON(w, http.StatusOK, map[string]any{"issues": issues})
+	case "repair":
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method", "方法不支持")
+			return
+		}
+		fixed := s.svc.Repair()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"fixed":  fixed,
+			"issues": core.SortedIssues(s.svc.Check()),
+		})
+	default:
+		writeErr(w, http.StatusNotFound, "not_found", "接口不存在")
+	}
+}
+
+// ---------- 备份 ----------
+
+func (s *Server) backup(w http.ResponseWriter, r *http.Request, name string) {
+	switch r.Method {
+	case http.MethodGet:
+		b, err := s.svc.ExportBackup(name)
+		if err != nil {
+			writeErr(w, statusOf(err), "backup_failed", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"backup": b})
+	case http.MethodPost:
+		var body struct {
+			Backup core.Backup `json:"backup"`
+		}
+		if err := decode(r, &body); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
+			return
+		}
+		inst, err := s.svc.ImportBackup(name, body.Backup)
+		if err != nil {
+			writeErr(w, statusOf(err), "restore_failed", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, toInstanceDTO(inst))
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method", "方法不支持")
 	}

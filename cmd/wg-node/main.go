@@ -18,7 +18,7 @@ import (
 	"github.com/traceless/wg-node/internal/store"
 )
 
-const version = "0.4.0-m4"
+const version = "0.5.0-m5"
 
 func main() {
 	log.SetOutput(os.Stdout) // procd 下 stdout 记为 info，stderr 会被记为 err

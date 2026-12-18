@@ -315,6 +315,34 @@ func IPv4Subnets() ([]string, error) {
 	return out, nil
 }
 
+// IPv4Addrs 返回接口上的 IPv4 地址（CIDR 字符串）。
+func IPv4Addrs(name string) ([]string, error) {
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return nil, err
+	}
+	addrs, err := netlink.AddrList(link, netlink.FAMILY_V4)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, a := range addrs {
+		if a.IPNet != nil {
+			out = append(out, a.IPNet.String())
+		}
+	}
+	return out, nil
+}
+
+// LinkUp 返回接口是否处于 UP 状态。
+func LinkUp(name string) (bool, error) {
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return false, err
+	}
+	return link.Attrs().Flags&net.FlagUp != 0, nil
+}
+
 // GenerateKey 生成新的私钥与其公钥。
 func GenerateKey() (priv, pub string, err error) {
 	k, err := wgtypes.GeneratePrivateKey()
