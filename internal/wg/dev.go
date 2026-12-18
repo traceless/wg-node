@@ -1,0 +1,301 @@
+// Package wg 封装 netlink / wgctrl，提供内核 WireGuard 设备的声明式操作。
+package wg
+
+import (
+	"fmt"
+	"net"
+	"time"
+
+	"github.com/vishvananda/netlink"
+	"golang.zx2c4.com/wireguard/wgctrl"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+// PeerSpec 是一次期望态里的 peer 描述。
+type PeerSpec struct {
+	PublicKey    string
+	PresharedKey string
+	Endpoint     string
+	Keepalive    int
+	AllowedIPs   []string
+}
+
+// DeviceStatus 是设备的运行态快照。
+type DeviceStatus struct {
+	Name       string
+	PublicKey  string
+	ListenPort int
+	Peers      []PeerStatus
+}
+
+// PeerStatus 是单个 peer 的运行态。
+type PeerStatus struct {
+	PublicKey     string
+	Endpoint      string
+	AllowedIPs    []string
+	LastHandshake time.Time
+	ReceiveBytes  int64
+	TransmitBytes int64
+}
+
+// EnsureDevice 确保指定名称的 wireguard 接口存在，返回其链路索引。
+func EnsureDevice(name string, mtu int) (int, error) {
+	link, err := netlink.LinkByName(name)
+	if err == nil {
+		if link.Type() != "wireguard" {
+			return 0, fmt.Errorf("接口 %s 已存在但不是 wireguard 类型", name)
+		}
+		if mtu > 0 && link.Attrs().MTU != mtu {
+			if err := netlink.LinkSetMTU(link, mtu); err != nil {
+				return 0, fmt.Errorf("设置 %s 的 MTU 失败: %w", name, err)
+			}
+		}
+		return link.Attrs().Index, nil
+	}
+	attrs := netlink.NewLinkAttrs()
+	attrs.Name = name
+	if mtu > 0 {
+		attrs.MTU = mtu
+	}
+	dev := &netlink.Wireguard{LinkAttrs: attrs}
+	if err := netlink.LinkAdd(dev); err != nil {
+		return 0, fmt.Errorf("创建接口 %s 失败: %w", name, err)
+	}
+	link, err = netlink.LinkByName(name)
+	if err != nil {
+		return 0, err
+	}
+	return link.Attrs().Index, nil
+}
+
+// RemoveDevice 删除接口，忽略不存在的场景。
+func RemoveDevice(name string) error {
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return nil
+	}
+	return netlink.LinkDel(link)
+}
+
+// ListManaged 返回当前存在的 wg-node 管理接口名（前缀 wgn）。
+func ListManaged() ([]string, error) {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, l := range links {
+		if l.Type() != "wireguard" {
+			continue
+		}
+		name := l.Attrs().Name
+		if len(name) >= 3 && name[:3] == "wgn" {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// Configure 以期望态覆盖设备配置：私钥、监听端口、全部 peer。
+func Configure(name, privateKey string, listenPort int, peers []PeerSpec) error {
+	c, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
+	cfg := wgtypes.Config{ReplacePeers: true}
+	if privateKey != "" {
+		k, err := wgtypes.ParseKey(privateKey)
+		if err != nil {
+			return fmt.Errorf("私钥格式非法: %w", err)
+		}
+		cfg.PrivateKey = &k
+	}
+	if listenPort > 0 {
+		port := listenPort
+		cfg.ListenPort = &port
+	}
+	for _, p := range peers {
+		pk, err := wgtypes.ParseKey(p.PublicKey)
+		if err != nil {
+			return fmt.Errorf("peer 公钥非法 %q: %w", p.PublicKey, err)
+		}
+		pc := wgtypes.PeerConfig{PublicKey: pk, ReplaceAllowedIPs: true}
+		if p.PresharedKey != "" {
+			sk, err := wgtypes.ParseKey(p.PresharedKey)
+			if err != nil {
+				return fmt.Errorf("peer 预共享密钥非法: %w", err)
+			}
+			pc.PresharedKey = &sk
+		}
+		if p.Endpoint != "" {
+			ua, err := net.ResolveUDPAddr("udp", p.Endpoint)
+			if err != nil {
+				return fmt.Errorf("endpoint 解析失败 %q: %w", p.Endpoint, err)
+			}
+			pc.Endpoint = ua
+		}
+		if p.Keepalive > 0 {
+			d := time.Duration(p.Keepalive) * time.Second
+			pc.PersistentKeepaliveInterval = &d
+		}
+		for _, cidr := range p.AllowedIPs {
+			_, n, err := net.ParseCIDR(cidr)
+			if err != nil {
+				return fmt.Errorf("allowed_ips 非法 %q: %w", cidr, err)
+			}
+			pc.AllowedIPs = append(pc.AllowedIPs, *n)
+		}
+		cfg.Peers = append(cfg.Peers, pc)
+	}
+	return c.ConfigureDevice(name, cfg)
+}
+
+// SyncAddrs 使接口地址与期望集合一致（只处理期望集合与本工具写入的地址）。
+func SyncAddrs(name string, desired []string) error {
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return err
+	}
+	want := map[string]bool{}
+	for _, a := range desired {
+		want[a] = true
+	}
+	current, err := netlink.AddrList(link, netlink.FAMILY_ALL)
+	if err != nil {
+		return err
+	}
+	for _, a := range current {
+		if a.IPNet == nil || a.IP.IsLinkLocalUnicast() {
+			continue
+		}
+		if !want[a.IPNet.String()] {
+			if err := netlink.AddrDel(link, &a); err != nil {
+				return err
+			}
+		}
+	}
+	for _, a := range desired {
+		addr, err := netlink.ParseAddr(a)
+		if err != nil {
+			return fmt.Errorf("地址非法 %q: %w", a, err)
+		}
+		if err := netlink.AddrReplace(link, addr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SyncRoutes 使「经本接口」的静态路由与期望集合一致。
+func SyncRoutes(name string, desired []string) error {
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return err
+	}
+	want := map[string]bool{}
+	for _, d := range desired {
+		want[d] = true
+	}
+	routes, err := netlink.RouteList(link, netlink.FAMILY_ALL)
+	if err != nil {
+		return err
+	}
+	for _, r := range routes {
+		if r.Dst == nil || r.LinkIndex != link.Attrs().Index {
+			continue
+		}
+		if !want[r.Dst.String()] {
+			if err := netlink.RouteDel(&r); err != nil {
+				return err
+			}
+		}
+	}
+	for _, d := range desired {
+		_, dst, err := net.ParseCIDR(d)
+		if err != nil {
+			return fmt.Errorf("路由目的网段非法 %q: %w", d, err)
+		}
+		r := netlink.Route{LinkIndex: link.Attrs().Index, Dst: dst, Scope: netlink.SCOPE_LINK}
+		if err := netlink.RouteReplace(&r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetUp 启用接口。
+func SetUp(name string) error {
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return err
+	}
+	return netlink.LinkSetUp(link)
+}
+
+// SetDown 停用接口。
+func SetDown(name string) error {
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return nil
+	}
+	return netlink.LinkSetDown(link)
+}
+
+// Status 读取设备运行态。
+func Status(name string) (*DeviceStatus, error) {
+	c, err := wgctrl.New()
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	dev, err := c.Device(name)
+	if err != nil {
+		return nil, err
+	}
+	out := &DeviceStatus{Name: dev.Name, PublicKey: dev.PublicKey.String(), ListenPort: dev.ListenPort}
+	for _, p := range dev.Peers {
+		ps := PeerStatus{
+			PublicKey:     p.PublicKey.String(),
+			LastHandshake: p.LastHandshakeTime,
+			ReceiveBytes:  p.ReceiveBytes,
+			TransmitBytes: p.TransmitBytes,
+		}
+		if p.Endpoint != nil {
+			ps.Endpoint = p.Endpoint.String()
+		}
+		for _, a := range p.AllowedIPs {
+			ps.AllowedIPs = append(ps.AllowedIPs, a.String())
+		}
+		out.Peers = append(out.Peers, ps)
+	}
+	return out, nil
+}
+
+// GenerateKey 生成新的私钥与其公钥。
+func GenerateKey() (priv, pub string, err error) {
+	k, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		return "", "", err
+	}
+	return k.String(), k.PublicKey().String(), nil
+}
+
+// GeneratePSK 生成预共享密钥。
+func GeneratePSK() (string, error) {
+	k, err := wgtypes.GenerateKey()
+	if err != nil {
+		return "", err
+	}
+	return k.String(), nil
+}
+
+// PublicOf 由私钥推导公钥。
+func PublicOf(priv string) (string, error) {
+	k, err := wgtypes.ParseKey(priv)
+	if err != nil {
+		return "", err
+	}
+	return k.PublicKey().String(), nil
+}

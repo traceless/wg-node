@@ -1,0 +1,5 @@
+/wg-node
+/dist/
+*.test
+/config.json
+/config.json.tmp

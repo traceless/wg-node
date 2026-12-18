@@ -1,0 +1,106 @@
+// wg-node 是一个同时支持 Debian/Ubuntu 与 OpenWrt 的 WireGuard 管理服务。
+package main
+
+import (
+	"context"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/traceless/wg-node/internal/api"
+	"github.com/traceless/wg-node/internal/core"
+	"github.com/traceless/wg-node/internal/store"
+)
+
+const version = "0.1.0-m1"
+
+func main() {
+	cfgPath := flag.String("config", "/etc/wg-node/config.json", "配置文件路径")
+	listen := flag.String("listen", "", "覆盖 Web 监听地址（默认取配置文件）")
+	once := flag.Bool("once", false, "只执行一次对账后退出")
+	showVersion := flag.Bool("version", false, "打印版本后退出")
+	flag.Parse()
+
+	if *showVersion {
+		log.Printf("wg-node %s", version)
+		return
+	}
+
+	st, err := store.Open(*cfgPath)
+	if err != nil {
+		log.Fatalf("加载配置失败: %v", err)
+	}
+	svc := core.New(st)
+	cfg := st.Snapshot()
+
+	if *once {
+		errs := svc.ReconcileAll()
+		for _, e := range errs {
+			log.Printf("对账失败: %v", e)
+		}
+		if len(errs) > 0 {
+			os.Exit(1)
+		}
+		log.Printf("对账完成，实例数 %d", len(cfg.Instances))
+		return
+	}
+
+	for _, e := range svc.ReconcileAll() {
+		log.Printf("启动对账: %v", e)
+	}
+
+	addr := cfg.Server.Listen
+	if *listen != "" {
+		addr = *listen
+	}
+	log.Printf("wg-node %s 启动，Web 监听 %s，令牌 %s", version, addr, cfg.Server.Token)
+
+	go schedule(svc)
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           api.New(svc, cfg.Server.Token, version).Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("HTTP 服务退出: %v", err)
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	<-stop
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+	log.Printf("wg-node 已退出")
+}
+
+// schedule 运行内置定时任务：状态对账与到期检查。
+func schedule(svc *core.Service) {
+	reconcile := time.NewTicker(60 * time.Second)
+	expiry := time.NewTicker(30 * time.Second)
+	defer reconcile.Stop()
+	defer expiry.Stop()
+	for {
+		select {
+		case <-reconcile.C:
+			for _, e := range svc.ReconcileAll() {
+				log.Printf("周期对账: %v", e)
+			}
+		case <-expiry.C:
+			n, err := svc.EnforceExpiry()
+			if err != nil {
+				log.Printf("到期检查失败: %v", err)
+			} else if n > 0 {
+				log.Printf("已禁用 %d 个到期客户端", n)
+			}
+		}
+	}
+}

@@ -1,0 +1,703 @@
+// Package core 实现实例与对端的业务规则，并负责把期望态下发到内核。
+package core
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/traceless/wg-node/internal/store"
+	"github.com/traceless/wg-node/internal/wg"
+)
+
+// ErrNotFound 表示目标实例或客户端不存在。
+var ErrNotFound = errors.New("对象不存在")
+
+// Service 是业务层入口。
+type Service struct {
+	st *store.Store
+	mu sync.Mutex
+}
+
+// New 构造业务层。
+func New(st *store.Store) *Service { return &Service{st: st} }
+
+// InstanceInput 是新建实例的入参。
+type InstanceInput struct {
+	Name        string `json:"name"`
+	Role        string `json:"role"`
+	Address4    string `json:"address4"`
+	ListenPort  int    `json:"listen_port"`
+	MTU         int    `json:"mtu"`
+	DNS         string `json:"dns"`
+	Endpoint    string `json:"endpoint"`
+	NAT         bool   `json:"nat"`
+	AllowRouter bool   `json:"allow_router"`
+	Isolate     bool   `json:"isolate_clients"`
+	Enabled     *bool  `json:"enabled"`
+}
+
+// ClientInput 是新增/编辑客户端的入参。
+type ClientInput struct {
+	Name          string   `json:"name"`
+	AllowedIPs    string   `json:"allowed_ips"`
+	DNS           string   `json:"dns"`
+	Expires       int64    `json:"expires"`
+	RemoteSubnets []string `json:"remote_subnets"`
+	MTU           string   `json:"mtu"`
+}
+
+// CreateInstance 新建实例并立即下发。
+func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if in.Role == "" {
+		in.Role = "server"
+	}
+	if in.Role != "server" {
+		return store.Instance{}, errors.New("客户端模式将在 M6 提供，当前仅支持 server")
+	}
+	if in.Name == "" {
+		return store.Instance{}, errors.New("实例名不能为空")
+	}
+	cfg := s.st.Snapshot()
+	for _, i := range cfg.Instances {
+		if i.Name == in.Name {
+			return store.Instance{}, fmt.Errorf("实例 %s 已存在", in.Name)
+		}
+	}
+
+	addr := in.Address4
+	if addr == "" {
+		addr = nextFreeSubnet(cfg.Instances)
+		if addr == "" {
+			return store.Instance{}, errors.New("没有可用的 /24 网段")
+		}
+		addr = addr + "1/24"
+	}
+	port := in.ListenPort
+	if port == 0 {
+		port = nextFreePort(cfg.Instances)
+	}
+	mtu := in.MTU
+	if mtu == 0 {
+		mtu = 1420
+	}
+	priv, _, err := wg.GenerateKey()
+	if err != nil {
+		return store.Instance{}, err
+	}
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	inst := store.Instance{
+		Name:        in.Name,
+		Role:        "server",
+		Enabled:     enabled,
+		PrivateKey:  priv,
+		ListenPort:  port,
+		Address4:    addr,
+		MTU:         mtu,
+		DNS:         in.DNS,
+		Endpoint:    in.Endpoint,
+		NAT:         in.NAT,
+		AllowRouter: in.AllowRouter,
+		IsolateClients: in.Isolate,
+		Clients:     []store.Client{},
+	}
+	if err := s.st.Update(func(c *store.Config) error {
+		c.Instances = append(c.Instances, inst)
+		return nil
+	}); err != nil {
+		return store.Instance{}, err
+	}
+	if err := applyInstance(inst); err != nil {
+		return inst, err
+	}
+	return inst, nil
+}
+
+// DeleteInstance 删除实例并从内核移除接口。
+func (s *Service) DeleteInstance(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found := false
+	if err := s.st.Update(func(c *store.Config) error {
+		out := c.Instances[:0]
+		for _, i := range c.Instances {
+			if i.Name == name {
+				found = true
+				continue
+			}
+			out = append(out, i)
+		}
+		c.Instances = out
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !found {
+		return ErrNotFound
+	}
+	return wg.RemoveDevice(name)
+}
+
+// UpdateInstance 更新服务器设置并增量下发。
+func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var updated store.Instance
+	err := s.st.Update(func(c *store.Config) error {
+		for idx := range c.Instances {
+			i := &c.Instances[idx]
+			if i.Name != name {
+				continue
+			}
+			if in.Address4 != "" && in.Address4 != i.Address4 {
+				if len(i.Clients) > 0 {
+					return errors.New("已有客户端时不能修改隧道网段")
+				}
+				i.Address4 = in.Address4
+			}
+			if in.ListenPort > 0 {
+				i.ListenPort = in.ListenPort
+			}
+			if in.MTU > 0 {
+				i.MTU = in.MTU
+			}
+			if in.DNS != "" {
+				i.DNS = in.DNS
+			}
+			i.Endpoint = in.Endpoint
+			i.NAT = in.NAT
+			i.AllowRouter = in.AllowRouter
+			i.IsolateClients = in.Isolate
+			if in.Enabled != nil {
+				i.Enabled = *in.Enabled
+			}
+			updated = *i
+			return nil
+		}
+		return ErrNotFound
+	})
+	if err != nil {
+		return store.Instance{}, err
+	}
+	if err := applyInstance(updated); err != nil {
+		return updated, err
+	}
+	return updated, nil
+}
+
+// AddClient 新增客户端，返回客户端与它的 .conf 文本。
+func (s *Service) AddClient(instName string, in ClientInput) (store.Client, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if in.Name == "" {
+		return store.Client{}, "", errors.New("客户端名称不能为空")
+	}
+	if msg := validateMTU(in.MTU); msg != "" {
+		return store.Client{}, "", errors.New(msg)
+	}
+	cfg := s.st.Snapshot()
+	var inst *store.Instance
+	for idx := range cfg.Instances {
+		if cfg.Instances[idx].Name == instName {
+			inst = &cfg.Instances[idx]
+			break
+		}
+	}
+	if inst == nil {
+		return store.Client{}, "", ErrNotFound
+	}
+	host, err := nextClientHost(*inst)
+	if err != nil {
+		return store.Client{}, "", err
+	}
+	priv, pub, err := wg.GenerateKey()
+	if err != nil {
+		return store.Client{}, "", err
+	}
+	psk, err := wg.GeneratePSK()
+	if err != nil {
+		return store.Client{}, "", err
+	}
+	allowed := in.AllowedIPs
+	if allowed == "" {
+		allowed = "0.0.0.0/0"
+	}
+	cl := store.Client{
+		ID:               "c_" + randomID(),
+		Name:             in.Name,
+		PublicKey:        pub,
+		PrivateKey:       priv,
+		PresharedKey:     psk,
+		Address4:         host,
+		ClientAllowedIPs: allowed,
+		ClientDNS:        in.DNS,
+		ClientMTU:        in.MTU,
+		RemoteSubnets:    in.RemoteSubnets,
+		Expires:          in.Expires,
+	}
+	if err := s.st.Update(func(c *store.Config) error {
+		for idx := range c.Instances {
+			if c.Instances[idx].Name == instName {
+				c.Instances[idx].Clients = append(c.Instances[idx].Clients, cl)
+				return nil
+			}
+		}
+		return ErrNotFound
+	}); err != nil {
+		return store.Client{}, "", err
+	}
+	after := s.st.Snapshot()
+	for _, i := range after.Instances {
+		if i.Name == instName {
+			if err := applyInstance(i); err != nil {
+				return cl, "", err
+			}
+			text, err := ClientConf(i, cl)
+			return cl, text, err
+		}
+	}
+	return cl, "", nil
+}
+
+// UpdateClient 编辑客户端（名称、分流、DNS、到期、对端网段、MTU）。
+func (s *Service) UpdateClient(instName, id string, in ClientInput) (store.Client, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if msg := validateMTU(in.MTU); msg != "" {
+		return store.Client{}, errors.New(msg)
+	}
+	var updated store.Client
+	err := s.st.Update(func(c *store.Config) error {
+		for idx := range c.Instances {
+			i := &c.Instances[idx]
+			if i.Name != instName {
+				continue
+			}
+			for cidx := range i.Clients {
+				cl := &i.Clients[cidx]
+				if cl.ID != id {
+					continue
+				}
+				if in.Name != "" {
+					cl.Name = in.Name
+				}
+				if in.AllowedIPs != "" {
+					cl.ClientAllowedIPs = in.AllowedIPs
+				}
+				cl.ClientDNS = in.DNS
+				cl.ClientMTU = in.MTU
+				cl.RemoteSubnets = in.RemoteSubnets
+				cl.Expires = in.Expires
+				updated = *cl
+				return nil
+			}
+			return ErrNotFound
+		}
+		return ErrNotFound
+	})
+	if err != nil {
+		return store.Client{}, err
+	}
+	for _, i := range s.st.Snapshot().Instances {
+		if i.Name == instName {
+			err = applyInstance(i)
+			return updated, err
+		}
+	}
+	return updated, nil
+}
+
+// DeleteClient 删除客户端。
+func (s *Service) DeleteClient(instName, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.st.Update(func(c *store.Config) error {
+		for idx := range c.Instances {
+			i := &c.Instances[idx]
+			if i.Name != instName {
+				continue
+			}
+			for cidx := range i.Clients {
+				if i.Clients[cidx].ID == id {
+					i.Clients = append(i.Clients[:cidx], i.Clients[cidx+1:]...)
+					return nil
+				}
+			}
+			return ErrNotFound
+		}
+		return ErrNotFound
+	})
+	if err != nil {
+		return err
+	}
+	for _, i := range s.st.Snapshot().Instances {
+		if i.Name == instName {
+			return applyInstance(i)
+		}
+	}
+	return nil
+}
+
+// ToggleClient 启用或禁用客户端。
+func (s *Service) ToggleClient(instName, id string, disabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.st.Update(func(c *store.Config) error {
+		for idx := range c.Instances {
+			i := &c.Instances[idx]
+			if i.Name != instName {
+				continue
+			}
+			for cidx := range i.Clients {
+				if i.Clients[cidx].ID == id {
+					i.Clients[cidx].Disabled = disabled
+					return nil
+				}
+			}
+			return ErrNotFound
+		}
+		return ErrNotFound
+	})
+	if err != nil {
+		return err
+	}
+	for _, i := range s.st.Snapshot().Instances {
+		if i.Name == instName {
+			return applyInstance(i)
+		}
+	}
+	return nil
+}
+
+// ClientConf 生成某个客户端的 .conf 文本。
+func (s *Service) ClientConf(instName, id string) (string, error) {
+	for _, i := range s.st.Snapshot().Instances {
+		if i.Name != instName {
+			continue
+		}
+		for _, cl := range i.Clients {
+			if cl.ID == id {
+				return ClientConf(i, cl)
+			}
+		}
+		return "", ErrNotFound
+	}
+	return "", ErrNotFound
+}
+
+// ReconcileAll 把全部实例的期望态与内核对齐，并清理已删除实例的接口。
+func (s *Service) ReconcileAll() []error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg := s.st.Snapshot()
+	var errs []error
+	known := map[string]bool{}
+	for _, i := range cfg.Instances {
+		known[i.Name] = true
+		if err := applyInstance(i); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", i.Name, err))
+		}
+	}
+	if managed, err := wg.ListManaged(); err == nil {
+		for _, name := range managed {
+			if !known[name] {
+				if err := wg.RemoveDevice(name); err != nil {
+					errs = append(errs, fmt.Errorf("清理 %s: %w", name, err))
+				}
+			}
+		}
+	} else {
+		errs = append(errs, err)
+	}
+	return errs
+}
+
+// EnforceExpiry 禁用已到期客户端，返回被禁用的数量。
+func (s *Service) EnforceExpiry() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().Unix()
+	changed := 0
+	touched := map[string]bool{}
+	if err := s.st.Update(func(c *store.Config) error {
+		for idx := range c.Instances {
+			i := &c.Instances[idx]
+			for cidx := range i.Clients {
+				cl := &i.Clients[cidx]
+				if cl.Expires > 0 && cl.Expires < now && !cl.Disabled {
+					cl.Disabled = true
+					changed++
+					touched[i.Name] = true
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	if changed == 0 {
+		return 0, nil
+	}
+	for _, i := range s.st.Snapshot().Instances {
+		if touched[i.Name] {
+			if err := applyInstance(i); err != nil {
+				return changed, err
+			}
+		}
+	}
+	return changed, nil
+}
+
+// applyInstance 把单个实例的期望态下发到内核。
+func applyInstance(i store.Instance) error {
+	if !i.Enabled {
+		return wg.SetDown(i.Name)
+	}
+	if _, err := wg.EnsureDevice(i.Name, i.MTU); err != nil {
+		return err
+	}
+	var peers []wg.PeerSpec
+	if i.Role == "client" && i.Peer != nil {
+		peers = append(peers, wg.PeerSpec{
+			PublicKey:    i.Peer.PublicKey,
+			PresharedKey: i.Peer.PresharedKey,
+			Endpoint:     i.Peer.Endpoint,
+			Keepalive:    i.Peer.Keepalive,
+			AllowedIPs:   i.Peer.AllowedIPs,
+		})
+	} else {
+		for _, cl := range i.Clients {
+			if cl.Disabled {
+				continue
+			}
+			allowed := []string{cl.Address4 + "/32"}
+			if cl.Address6 != "" {
+				allowed = append(allowed, cl.Address6+"/128")
+			}
+			allowed = append(allowed, cl.RemoteSubnets...)
+			peers = append(peers, wg.PeerSpec{
+				PublicKey:    cl.PublicKey,
+				PresharedKey: cl.PresharedKey,
+				Keepalive:    25,
+				AllowedIPs:   allowed,
+			})
+		}
+	}
+	if err := wg.Configure(i.Name, i.PrivateKey, i.ListenPort, peers); err != nil {
+		return err
+	}
+	var addrs []string
+	if i.Address4 != "" {
+		addrs = append(addrs, i.Address4)
+	}
+	if i.Address6 != "" {
+		addrs = append(addrs, i.Address6)
+	}
+	if err := wg.SyncAddrs(i.Name, addrs); err != nil {
+		return err
+	}
+	var routes []string
+	for _, cl := range i.Clients {
+		if cl.Disabled {
+			continue
+		}
+		routes = append(routes, cl.RemoteSubnets...)
+	}
+	if err := wg.SyncRoutes(i.Name, routes); err != nil {
+		return err
+	}
+	return wg.SetUp(i.Name)
+}
+
+// PeerStatus 是合并了配置与内核状态的一个客户端视图。
+type PeerStatus struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Address4   string   `json:"address4"`
+	PublicKey  string   `json:"public_key"`
+	Disabled   bool     `json:"disabled"`
+	Expires    int64    `json:"expires"`
+	AllowedIPs []string `json:"allowed_ips"`
+	Endpoint   string   `json:"endpoint"`
+	Online     bool     `json:"online"`
+	Handshake  int64    `json:"handshake"`
+	Rx         int64    `json:"rx"`
+	Tx         int64    `json:"tx"`
+}
+
+// InstanceStatus 是实例的运行态视图。
+type InstanceStatus struct {
+	Name       string       `json:"name"`
+	Role       string       `json:"role"`
+	Running    bool         `json:"running"`
+	PublicKey  string       `json:"public_key"`
+	ListenPort int          `json:"listen_port"`
+	KernelPeers int          `json:"kernel_peers"`
+	Peers       []PeerStatus `json:"peers"`
+	Error       string       `json:"error,omitempty"`
+}
+
+// Status 读取实例运行态并与配置合并。
+func (s *Service) Status(instName string) (InstanceStatus, error) {
+	var inst *store.Instance
+	for _, i := range s.st.Snapshot().Instances {
+		if i.Name == instName {
+			cp := i
+			inst = &cp
+			break
+		}
+	}
+	if inst == nil {
+		return InstanceStatus{}, ErrNotFound
+	}
+	out := InstanceStatus{Name: inst.Name, Role: inst.Role, ListenPort: inst.ListenPort}
+	dev, err := wg.Status(inst.Name)
+	if err != nil {
+		out.Error = err.Error()
+		for _, cl := range inst.Clients {
+			out.Peers = append(out.Peers, PeerStatus{ID: cl.ID, Name: cl.Name, Address4: cl.Address4,
+				PublicKey: cl.PublicKey, Disabled: cl.Disabled, Expires: cl.Expires})
+		}
+		return out, nil
+	}
+	out.Running = true
+	out.KernelPeers = len(dev.Peers)
+	out.PublicKey = dev.PublicKey
+	out.ListenPort = dev.ListenPort
+	now := time.Now()
+	byKey := map[string]wg.PeerStatus{}
+	for _, p := range dev.Peers {
+		byKey[p.PublicKey] = p
+	}
+	for _, cl := range inst.Clients {
+		ps := PeerStatus{ID: cl.ID, Name: cl.Name, Address4: cl.Address4, PublicKey: cl.PublicKey,
+			Disabled: cl.Disabled, Expires: cl.Expires}
+		if p, ok := byKey[cl.PublicKey]; ok {
+			ps.Endpoint = p.Endpoint
+			ps.Rx = p.ReceiveBytes
+			ps.Tx = p.TransmitBytes
+			ps.AllowedIPs = p.AllowedIPs
+			if !p.LastHandshake.IsZero() {
+				ps.Handshake = p.LastHandshake.Unix()
+				ps.Online = now.Sub(p.LastHandshake) < 180*time.Second
+			}
+		}
+		out.Peers = append(out.Peers, ps)
+	}
+	return out, nil
+}
+
+// nextFreeSubnet 从 10.8.0.0/24 起找一个未占用的 /24，返回前缀（不含主机位）。
+func nextFreeSubnet(existing []store.Instance) string {
+	used := map[string]bool{}
+	for _, i := range existing {
+		if ip, _, err := net.ParseCIDR(i.Address4); err == nil {
+			used[ip.Mask(net.CIDRMask(24, 32)).String()] = true
+		}
+	}
+	for third := 8; third < 64; third++ {
+		base := fmt.Sprintf("10.%d.0.0", third)
+		if !used[base] {
+			return fmt.Sprintf("10.%d.0.", third)
+		}
+	}
+	return ""
+}
+
+// nextFreePort 从 51820 起找一个未被占用的端口。
+func nextFreePort(existing []store.Instance) int {
+	used := map[int]bool{}
+	for _, i := range existing {
+		if i.ListenPort > 0 {
+			used[i.ListenPort] = true
+		}
+	}
+	for p := 51820; p < 51900; p++ {
+		if !used[p] {
+			return p
+		}
+	}
+	return 51820
+}
+
+// nextClientHost 在实例的 /24 里分配下一个可用主机地址（2-254）。
+func nextClientHost(i store.Instance) (string, error) {
+	ip, ipnet, err := net.ParseCIDR(i.Address4)
+	if err != nil {
+		return "", fmt.Errorf("实例网段非法: %w", err)
+	}
+	base := ip.Mask(ipnet.Mask)
+	used := map[string]bool{}
+	for _, cl := range i.Clients {
+		if cl.Address4 != "" {
+			used[cl.Address4] = true
+		}
+	}
+	for host := 2; host <= 254; host++ {
+		candidate := make(net.IP, len(base))
+		copy(candidate, base)
+		candidate[len(candidate)-1] = byte(host)
+		if !used[candidate.String()] {
+			return candidate.String(), nil
+		}
+	}
+	return "", errors.New("该网段已无可用地址")
+}
+
+func validateMTU(mtu string) string {
+	if mtu == "" {
+		return ""
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(mtu))
+	if err != nil || n < 576 || n > 1500 {
+		return "客户端 MTU 需在 576-1500 之间"
+	}
+	return ""
+}
+
+func randomID() string {
+	priv, err := wg.GeneratePSK()
+	if err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	clean := strings.NewReplacer("+", "", "/", "", "=", "").Replace(priv)
+	if len(clean) > 12 {
+		clean = clean[:12]
+	}
+	return strings.ToLower(clean)
+}
+
+// Config 返回当前配置快照。
+func (s *Service) Config() *store.Config { return s.st.Snapshot() }
+
+// Instance 按名称取实例。
+func (s *Service) Instance(name string) (store.Instance, bool) {
+	for _, i := range s.st.Snapshot().Instances {
+		if i.Name == name {
+			return i, true
+		}
+	}
+	return store.Instance{}, false
+}
+
+// SortedNames 返回按名称排序的实例名，供列表接口使用。
+func (s *Service) SortedNames() []string {
+	cfg := s.st.Snapshot()
+	names := make([]string, 0, len(cfg.Instances))
+	for _, i := range cfg.Instances {
+		names = append(names, i.Name)
+	}
+	sort.Strings(names)
+	return names
+}
