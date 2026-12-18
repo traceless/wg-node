@@ -249,21 +249,21 @@ type clientDTO struct {
 }
 
 type instanceDTO struct {
-	Name           string      `json:"name"`
-	Role           string      `json:"role"`
-	Enabled        bool        `json:"enabled"`
-	ListenPort     int         `json:"listen_port"`
-	Address4       string      `json:"address4"`
-	Address6       string      `json:"address6"`
-	MTU            int         `json:"mtu"`
-	DNS            string      `json:"dns"`
-	Endpoint       string      `json:"endpoint"`
-	NAT            bool        `json:"nat"`
-	AllowRouter    bool        `json:"allow_router"`
-	Isolate        bool        `json:"isolate"`
-	PublicKey      string      `json:"public_key"`
-	Clients        []clientDTO `json:"clients"`
-	ClientCount    int         `json:"client_count"`
+	Name        string      `json:"name"`
+	Role        string      `json:"role"`
+	Enabled     bool        `json:"enabled"`
+	ListenPort  int         `json:"listen_port"`
+	Address4    string      `json:"address4"`
+	Address6    string      `json:"address6"`
+	MTU         int         `json:"mtu"`
+	DNS         string      `json:"dns"`
+	Endpoint    string      `json:"endpoint"`
+	NAT         bool        `json:"nat"`
+	AllowRouter bool        `json:"allow_router"`
+	Isolate     bool        `json:"isolate"`
+	PublicKey   string      `json:"public_key"`
+	Clients     []clientDTO `json:"clients"`
+	ClientCount int         `json:"client_count"`
 }
 
 func toInstanceDTO(i store.Instance) instanceDTO {

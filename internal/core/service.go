@@ -98,19 +98,19 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 		enabled = *in.Enabled
 	}
 	inst := store.Instance{
-		Name:        in.Name,
-		Role:        "server",
-		Enabled:     enabled,
-		PrivateKey:  priv,
-		ListenPort:  port,
-		Address4:    addr,
-		MTU:         mtu,
-		DNS:         in.DNS,
-		Endpoint:    in.Endpoint,
-		NAT:         in.NAT,
-		AllowRouter: in.AllowRouter,
+		Name:           in.Name,
+		Role:           "server",
+		Enabled:        enabled,
+		PrivateKey:     priv,
+		ListenPort:     port,
+		Address4:       addr,
+		MTU:            mtu,
+		DNS:            in.DNS,
+		Endpoint:       in.Endpoint,
+		NAT:            in.NAT,
+		AllowRouter:    in.AllowRouter,
 		IsolateClients: in.Isolate,
-		Clients:     []store.Client{},
+		Clients:        []store.Client{},
 	}
 	if err := s.st.Update(func(c *store.Config) error {
 		c.Instances = append(c.Instances, inst)
@@ -538,11 +538,11 @@ type PeerStatus struct {
 
 // InstanceStatus 是实例的运行态视图。
 type InstanceStatus struct {
-	Name       string       `json:"name"`
-	Role       string       `json:"role"`
-	Running    bool         `json:"running"`
-	PublicKey  string       `json:"public_key"`
-	ListenPort int          `json:"listen_port"`
+	Name        string       `json:"name"`
+	Role        string       `json:"role"`
+	Running     bool         `json:"running"`
+	PublicKey   string       `json:"public_key"`
+	ListenPort  int          `json:"listen_port"`
 	KernelPeers int          `json:"kernel_peers"`
 	Peers       []PeerStatus `json:"peers"`
 	Error       string       `json:"error,omitempty"`
