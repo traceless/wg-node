@@ -33,13 +33,28 @@ func Path() string {
 // Available 表示当前系统能否应用防火墙规则。
 func Available() bool { return Path() != "" }
 
-// Apply 生成整表脚本并一次性应用（原子替换）。
+// Apply 应用防火墙期望态：
+//   - OpenWrt：接口注册进 fw4（zone + forwarding），隔离规则放独立表；
+//   - 其它 Linux：全部规则放独立的 inet wg_node 表，不改动系统防火墙。
 func Apply(cfg *store.Config) error {
+	if IsOpenWrt() {
+		if err := syncOpenWRT(cfg); err != nil {
+			return err
+		}
+		nft := Path()
+		if nft == "" {
+			return nil
+		}
+		return applyScript(nft, GenerateOpenWRT(cfg))
+	}
 	nft := Path()
 	if nft == "" {
 		return ErrUnavailable
 	}
-	script := Generate(cfg)
+	return applyScript(nft, Generate(cfg))
+}
+
+func applyScript(nft, script string) error {
 	cmd := exec.Command(nft, "-f", "-")
 	cmd.Stdin = strings.NewReader(script)
 	var stderr bytes.Buffer

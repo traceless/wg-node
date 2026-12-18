@@ -75,14 +75,20 @@ function showConfig(ctx, client, confText, instName) {
 	});
 }
 
-function clientForm(ctx, client) {
+function clientForm(ctx, inst, client) {
 	const { t } = ctx;
 	const name = el('input', { class: 'form-control', value: client ? client.name : '' });
+	// 隧道网段按实例的 /24 推导，内网取本机 LAN 的 /24（后端 /system 返回）
+	const m = /^(\d+\.\d+\.\d+\.)\d+(\/\d+)?$/.exec((inst && inst.address4) || '');
+	const tunNet = m ? m[1] + '0/24' : '';
+	const lanList = (ctx.lanCidrs && ctx.lanCidrs.length) ? ctx.lanCidrs.slice() : ['192.168.0.0/24'];
 	const presets = [
 		['0.0.0.0/0', t('全局（0.0.0.0/0）', 'All traffic (0.0.0.0/0)')],
-		['10.0.0.0/8,172.16.0.0/12,192.168.0.0/16', t('内网 + 隧道', 'Private networks + tunnel')],
-		['__custom__', t('自定义…', 'Custom…')],
 	];
+	if (tunNet)
+		presets.push([tunNet, t('仅隧道（' + tunNet + '）', 'Tunnel only (' + tunNet + ')')]);
+	presets.push([lanList.concat(tunNet ? [tunNet] : []).join(','), t('内网 + 隧道', 'LAN + tunnel')]);
+	presets.push(['__custom__', t('自定义…', 'Custom…')]);
 	const preset = el('select', { class: 'form-select' }, presets.map(([v, l]) => el('option', { value: v }, [l])));
 	if (client) preset.value = '__custom__';
 	const allowed = el('input', { class: 'form-control wgn-mono', value: (client && client.allowed_ips) || '0.0.0.0/0', placeholder: '0.0.0.0/0' });
@@ -123,6 +129,10 @@ export default async function clientsView(ctx) {
 	if (!name) return el('div', { class: 'alert alert-warning' }, [t('缺少实例名', 'Missing instance name')]);
 
 	const inst = await api.get('/instances/' + name);
+	try {
+		const sys = await api.get('/system');
+		ctx = Object.assign({}, ctx, { lanCidrs: sys.lan_cidrs || [] });
+	} catch (e) {}
 	let clients = inst.clients || [];
 	let statusMap = {};
 	const tableBox = el('div');
@@ -181,7 +191,7 @@ export default async function clientsView(ctx) {
 	}
 
 	function add() {
-		const f = clientForm(ctx, null);
+		const f = clientForm(ctx, inst, null);
 		const btn = el('button', { class: 'btn btn-primary' }, [t('创建', 'Create')]);
 		const m = modal({
 			title: t('添加客户端', 'Add client'),
@@ -206,7 +216,7 @@ export default async function clientsView(ctx) {
 	}
 
 	function edit(c) {
-		const f = clientForm(ctx, c);
+		const f = clientForm(ctx, inst, c);
 		const btn = el('button', { class: 'btn btn-primary' }, [t('保存', 'Save')]);
 		const m = modal({
 			title: t('编辑客户端', 'Edit client') + ' · ' + c.name,

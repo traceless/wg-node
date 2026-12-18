@@ -4,6 +4,8 @@ package wg
 import (
 	"fmt"
 	"net"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/vishvananda/netlink"
@@ -313,6 +315,49 @@ func IPv4Subnets() ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// LANSubnets 返回本机非 WAN、非 WireGuard 接口上的 IPv4 /24 网段，用于客户端分流预设。
+func LANSubnets() []string {
+	wan := ""
+	if routes, err := netlink.RouteList(nil, netlink.FAMILY_V4); err == nil {
+		for _, r := range routes {
+			if r.Dst == nil && r.LinkIndex > 0 {
+				if l, err := netlink.LinkByIndex(r.LinkIndex); err == nil {
+					wan = l.Attrs().Name
+				}
+				break
+			}
+		}
+	}
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, l := range links {
+		name := l.Attrs().Name
+		if name == wan || name == "lo" || strings.HasPrefix(name, "wg") {
+			continue
+		}
+		addrs, err := netlink.AddrList(l, netlink.FAMILY_V4)
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if a.IPNet == nil || a.IP == nil || a.IP.IsLoopback() {
+				continue
+			}
+			s := a.IP.Mask(net.CIDRMask(24, 32)).String() + "/24"
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // IPv4Addrs 返回接口上的 IPv4 地址（CIDR 字符串）。
