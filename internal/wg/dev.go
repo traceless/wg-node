@@ -273,6 +273,48 @@ func Status(name string) (*DeviceStatus, error) {
 	return out, nil
 }
 
+// ListenPorts 返回系统内所有 wireguard 设备已占用的监听端口。
+func ListenPorts() ([]int, error) {
+	c, err := wgctrl.New()
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	devs, err := c.Devices()
+	if err != nil {
+		return nil, err
+	}
+	var out []int
+	for _, d := range devs {
+		if d.ListenPort > 0 {
+			out = append(out, d.ListenPort)
+		}
+	}
+	return out, nil
+}
+
+// IPv4Subnets 返回系统内所有接口的 IPv4 /24 网段，用于避让已有网段。
+func IPv4Subnets() ([]string, error) {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, l := range links {
+		addrs, err := netlink.AddrList(l, netlink.FAMILY_V4)
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if a.IPNet == nil {
+				continue
+			}
+			out = append(out, a.IP.Mask(net.CIDRMask(24, 32)).String()+"/24")
+		}
+	}
+	return out, nil
+}
+
 // GenerateKey 生成新的私钥与其公钥。
 func GenerateKey() (priv, pub string, err error) {
 	k, err := wgtypes.GeneratePrivateKey()

@@ -77,17 +77,20 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 		}
 	}
 
+	sysSubnets, _ := wg.IPv4Subnets()
+	sysPorts, _ := wg.ListenPorts()
+
 	addr := in.Address4
 	if addr == "" {
-		addr = nextFreeSubnet(cfg.Instances)
-		if addr == "" {
+		prefix := nextFreeSubnet(cfg.Instances, sysSubnets)
+		if prefix == "" {
 			return store.Instance{}, errors.New("没有可用的 /24 网段")
 		}
-		addr = addr + "1/24"
+		addr = prefix + "1/24"
 	}
 	port := in.ListenPort
 	if port == 0 {
-		port = nextFreePort(cfg.Instances)
+		port = nextFreePort(cfg.Instances, sysPorts)
 	}
 	mtu := in.MTU
 	if mtu == 0 {
@@ -655,15 +658,18 @@ func (s *Service) Status(instName string) (InstanceStatus, error) {
 }
 
 // nextFreeSubnet 从 10.8.0.0/24 起找一个未占用的 /24，返回前缀（不含主机位）。
-func nextFreeSubnet(existing []store.Instance) string {
+func nextFreeSubnet(existing []store.Instance, sysSubnets []string) string {
 	used := map[string]bool{}
 	for _, i := range existing {
 		if ip, _, err := net.ParseCIDR(i.Address4); err == nil {
-			used[ip.Mask(net.CIDRMask(24, 32)).String()] = true
+			used[ip.Mask(net.CIDRMask(24, 32)).String()+"/24"] = true
 		}
 	}
+	for _, s := range sysSubnets {
+		used[s] = true
+	}
 	for third := 8; third < 64; third++ {
-		base := fmt.Sprintf("10.%d.0.0", third)
+		base := fmt.Sprintf("10.%d.0.0/24", third)
 		if !used[base] {
 			return fmt.Sprintf("10.%d.0.", third)
 		}
@@ -672,17 +678,27 @@ func nextFreeSubnet(existing []store.Instance) string {
 }
 
 // nextFreePort 从 51820 起找一个未被占用的端口。
-func nextFreePort(existing []store.Instance) int {
+func nextFreePort(existing []store.Instance, sysPorts []int) int {
 	used := map[int]bool{}
 	for _, i := range existing {
 		if i.ListenPort > 0 {
 			used[i.ListenPort] = true
 		}
 	}
+	for _, p := range sysPorts {
+		used[p] = true
+	}
 	for p := 51820; p < 51900; p++ {
-		if !used[p] {
-			return p
+		if used[p] {
+			continue
 		}
+		// 再确认该 UDP 端口确实可以绑定
+		conn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", p))
+		if err != nil {
+			continue
+		}
+		_ = conn.Close()
+		return p
 	}
 	return 51820
 }

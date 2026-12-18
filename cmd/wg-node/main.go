@@ -18,9 +18,10 @@ import (
 	"github.com/traceless/wg-node/internal/store"
 )
 
-const version = "0.3.0-m3"
+const version = "0.4.0-m4"
 
 func main() {
+	log.SetOutput(os.Stdout) // procd 下 stdout 记为 info，stderr 会被记为 err
 	cfgPath := flag.String("config", "/etc/wg-node/config.json", "配置文件路径")
 	listen := flag.String("listen", "", "覆盖 Web 监听地址（默认取配置文件）")
 	once := flag.Bool("once", false, "只执行一次对账后退出")

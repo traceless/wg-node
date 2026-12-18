@@ -338,7 +338,7 @@ cd <buildroot> && make package/wg-node/compile V=s
 | M1 后端骨架 | 完成 | Debian（私有 netns）实测：建实例、加客户端、禁用/启用、到期禁用、重启对账 |
 | M2 防火墙 | 完成 | 已在私有 netns 内核对 UDP 放行 / NAT / 隔离 / 停用清理规则；真实连通性待设备验证 |
 | M3 前端 | 完成 | 原生 ES module + Tabler 卡片式 + 暗/亮主题；会话登录；二维码前端生成；真机浏览器验证待做 |
-| M4 OpenWrt 适配 | 完成（待设备实测） | 交叉编译静态 arm64 二进制、procd 启动脚本、hotplug 对账、OpenWrt 包定义 |
+| M4 OpenWrt 适配 | 完成 | XR30 实测：apk 安装/升级、procd 守护、重启对账、自动避让已有 wg 实例、nft 规则生效 |
 | M5 运维能力 | 未开始 | |
 | M6 客户端模式 | 未开始 | schema 已预留 `role` / `peer` |
 
