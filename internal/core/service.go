@@ -81,6 +81,44 @@ func (f FlexInt) MarshalJSON() ([]byte, error) {
 }
 
 // CreateInstance 新建实例并立即下发。
+// ImportInstance 从标准客户端配置文本创建 role=client 的实例。
+func (s *Service) ImportInstance(conf, name string, allowLAN bool) (store.Instance, error) {
+	parsed, err := ParseClientConf(conf)
+	if err != nil {
+		return store.Instance{}, err
+	}
+	if name == "" {
+		used := map[string]bool{}
+		for _, i := range s.st.Snapshot().Instances {
+			used[i.Name] = true
+		}
+		for n := 0; n < 100; n++ {
+			cand := fmt.Sprintf("wgn%d", n)
+			if !used[cand] {
+				name = cand
+				break
+			}
+		}
+	}
+	return s.CreateInstance(InstanceInput{
+		Name:       name,
+		Role:       "client",
+		Address4:   parsed.Address4,
+		Address6:   parsed.Address6,
+		DNS:        parsed.DNS,
+		MTU:        parsed.MTU,
+		PrivateKey: parsed.PrivateKey,
+		AllowLAN:   allowLAN,
+		Peer: &store.Peer{
+			PublicKey:    parsed.PublicKey,
+			PresharedKey: parsed.PresharedKey,
+			Endpoint:     parsed.Endpoint,
+			AllowedIPs:   parsed.AllowedIPs,
+			Keepalive:    parsed.Keepalive,
+		},
+	})
+}
+
 func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

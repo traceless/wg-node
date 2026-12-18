@@ -50,6 +50,29 @@ func (s *Server) requireAuth(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// importInstance 以客户端配置文本创建实例。
+func (s *Server) importInstance(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "方法不支持")
+		return
+	}
+	var body struct {
+		Config   string `json:"config"`
+		Name     string `json:"name"`
+		AllowLAN bool   `json:"allow_lan"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	inst, err := s.svc.ImportInstance(body.Config, body.Name, body.AllowLAN)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, toInstanceDTO(inst))
+}
+
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1"), "/"), "/")
 	switch {
@@ -57,6 +80,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.system(w, r)
 	case len(parts) == 2 && parts[0] == "system":
 		s.systemAction(w, r, parts[1])
+	case len(parts) == 2 && parts[0] == "instances" && parts[1] == "import":
+		s.importInstance(w, r)
 	case len(parts) == 1 && parts[0] == "instances":
 		s.instances(w, r)
 	case len(parts) >= 2 && parts[0] == "instances":
