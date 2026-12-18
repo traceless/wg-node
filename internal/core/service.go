@@ -32,18 +32,20 @@ func New(st *store.Store) *Service { return &Service{st: st} }
 
 // InstanceInput 是新建实例的入参。
 type InstanceInput struct {
-	Name        string `json:"name"`
-	Role        string `json:"role"`
-	Address4    string `json:"address4"`
-	Address6    string `json:"address6"`
-	ListenPort  int    `json:"listen_port"`
-	MTU         int    `json:"mtu"`
-	DNS         string `json:"dns"`
-	Endpoint    string `json:"endpoint"`
-	NAT         bool   `json:"nat"`
-	AllowRouter bool   `json:"allow_router"`
-	Isolate     bool   `json:"isolate_clients"`
-	Enabled     *bool  `json:"enabled"`
+	Name        string      `json:"name"`
+	Role        string      `json:"role"`
+	Address4    string      `json:"address4"`
+	Address6    string      `json:"address6"`
+	ListenPort  int         `json:"listen_port"`
+	MTU         int         `json:"mtu"`
+	DNS         string      `json:"dns"`
+	Endpoint    string      `json:"endpoint"`
+	NAT         bool        `json:"nat"`
+	AllowRouter bool        `json:"allow_router"`
+	Isolate     bool        `json:"isolate_clients"`
+	Enabled     *bool       `json:"enabled"`
+	Peer        *store.Peer `json:"peer"`
+	PrivateKey  string      `json:"private_key"`
 }
 
 // ClientInput 是新增/编辑客户端的入参。
@@ -85,8 +87,8 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 	if in.Role == "" {
 		in.Role = "server"
 	}
-	if in.Role != "server" {
-		return store.Instance{}, errors.New("客户端模式将在 M6 提供，当前仅支持 server")
+	if in.Role != "server" && in.Role != "client" {
+		return store.Instance{}, fmt.Errorf("未知角色: %s", in.Role)
 	}
 	if in.Name == "" {
 		return store.Instance{}, errors.New("实例名不能为空")
@@ -117,13 +119,67 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 	if mtu == 0 {
 		mtu = 1420
 	}
-	priv, _, err := wg.GenerateKey()
-	if err != nil {
-		return store.Instance{}, err
-	}
 	enabled := true
 	if in.Enabled != nil {
 		enabled = *in.Enabled
+	}
+
+	if in.Role == "client" {
+		if in.Peer == nil || in.Peer.PublicKey == "" {
+			return store.Instance{}, errors.New("客户端模式需要上级节点的公钥")
+		}
+		if in.Peer.Endpoint == "" {
+			return store.Instance{}, errors.New("客户端模式需要上级节点的 Endpoint")
+		}
+		if in.Address4 == "" {
+			return store.Instance{}, errors.New("客户端模式需要隧道地址，例如 10.9.0.2/32")
+		}
+		peer := *in.Peer
+		if len(peer.AllowedIPs) == 0 {
+			peer.AllowedIPs = []string{"0.0.0.0/0"}
+		}
+		if peer.Keepalive == 0 {
+			peer.Keepalive = 25
+		}
+		peer.RouteMode = "split"
+		for _, a := range peer.AllowedIPs {
+			if a == "0.0.0.0/0" || a == "::/0" {
+				peer.RouteMode = "default"
+			}
+		}
+		priv := in.PrivateKey
+		if priv == "" {
+			generated, _, gerr := wg.GenerateKey()
+			if gerr != nil {
+				return store.Instance{}, gerr
+			}
+			priv = generated
+		}
+		inst := store.Instance{
+			Name:       in.Name,
+			Role:       "client",
+			Enabled:    enabled,
+			PrivateKey: priv,
+			Address4:   in.Address4,
+			MTU:        mtu,
+			DNS:        in.DNS,
+			Peer:       &peer,
+		}
+		if err := s.st.Update(func(c *store.Config) error {
+			c.Instances = append(c.Instances, inst)
+			return nil
+		}); err != nil {
+			return store.Instance{}, err
+		}
+		if err := applyInstance(inst); err != nil {
+			return inst, err
+		}
+		return inst, nil
+	}
+
+	priv, _, err := wg.GenerateKey()
+	if err != nil {
+		return store.Instance{}, err
 	}
 	inst := store.Instance{
 		Name:           in.Name,
@@ -177,6 +233,9 @@ func (s *Service) DeleteInstance(name string) error {
 		return ErrNotFound
 	}
 	s.syncFirewall()
+	if mark, table := wg.PolicyIDs(name); true {
+		wg.ClearPolicyRouting(mark, table)
+	}
 	return wg.RemoveDevice(name)
 }
 
@@ -218,6 +277,26 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance,
 			i.IsolateClients = in.Isolate
 			if in.Enabled != nil {
 				i.Enabled = *in.Enabled
+			}
+			// 客户端角色的上游参数允许整体更新
+			if i.Role == "client" && in.Peer != nil {
+				peer := *in.Peer
+				if len(peer.AllowedIPs) == 0 {
+					peer.AllowedIPs = []string{"0.0.0.0/0"}
+				}
+				if peer.Keepalive == 0 {
+					peer.Keepalive = 25
+				}
+				peer.RouteMode = "split"
+				for _, a := range peer.AllowedIPs {
+					if a == "0.0.0.0/0" || a == "::/0" {
+						peer.RouteMode = "default"
+					}
+				}
+				if in.PrivateKey != "" {
+					i.PrivateKey = in.PrivateKey
+				}
+				i.Peer = &peer
 			}
 			updated = *i
 			return nil
@@ -498,9 +577,13 @@ func instanceHealthy(i store.Instance) bool {
 		return false
 	}
 	want := map[string]bool{}
-	for _, c := range i.Clients {
-		if !c.Disabled {
-			want[c.PublicKey] = true
+	if i.Role == "client" && i.Peer != nil {
+		want[i.Peer.PublicKey] = true
+	} else {
+		for _, c := range i.Clients {
+			if !c.Disabled {
+				want[c.PublicKey] = true
+			}
 		}
 	}
 	if len(st.Peers) != len(want) {
@@ -644,21 +727,45 @@ func applyInstance(i store.Instance) error {
 		return err
 	}
 	var routes []string
-	// 隧道自身网段必须在期望集合里，否则会被当成多余路由删除，
-	// 导致回程流量走默认路由（发到 WAN）而不是隧道。
-	if _, subnet, err := net.ParseCIDR(i.Address4); err == nil {
-		routes = append(routes, subnet.String())
-	}
-	for _, cl := range i.Clients {
-		if cl.Disabled {
-			continue
+	if i.Role == "client" && i.Peer != nil {
+		// 客户端：经隧道可达的网段就是 peer 的 AllowedIPs（默认路由另行处理）
+		for _, a := range i.Peer.AllowedIPs {
+			if a == "0.0.0.0/0" || a == "::/0" {
+				continue
+			}
+			routes = append(routes, a)
 		}
-		routes = append(routes, cl.RemoteSubnets...)
+	} else {
+		// 隧道自身网段必须在期望集合里，否则会被当成多余路由删除，
+		// 导致回程流量走默认路由（发到 WAN）而不是隧道。
+		if _, subnet, err := net.ParseCIDR(i.Address4); err == nil {
+			routes = append(routes, subnet.String())
+		}
+		for _, cl := range i.Clients {
+			if cl.Disabled {
+				continue
+			}
+			routes = append(routes, cl.RemoteSubnets...)
+		}
+	}
+	// 必须先启用接口，否则在 DOWN 的接口上写路由会返回 "network is down"
+	if err := wg.SetUp(i.Name); err != nil {
+		return err
 	}
 	if err := wg.SyncRoutes(i.Name, routes); err != nil {
 		return err
 	}
-	return wg.SetUp(i.Name)
+	if i.Role == "client" && i.Peer != nil {
+		mark, table := wg.PolicyIDs(i.Name)
+		if i.Peer.RouteMode == "default" {
+			if err := wg.EnsurePolicyRouting(i.Name, mark, table); err != nil {
+				return err
+			}
+		} else {
+			wg.ClearPolicyRouting(mark, table)
+		}
+	}
+	return nil
 }
 
 // PeerStatus 是合并了配置与内核状态的一个客户端视图。

@@ -306,6 +306,8 @@ type clientDTO struct {
 	Address4      string   `json:"address4"`
 	Address6      string   `json:"address6"`
 	PublicKey     string   `json:"public_key"`
+	PrivateKey    string   `json:"private_key"`
+	PresharedKey  string   `json:"preshared_key"`
 	AllowedIPs    string   `json:"allowed_ips"`
 	DNS           string   `json:"dns"`
 	MTU           string   `json:"mtu"`
@@ -328,6 +330,8 @@ type instanceDTO struct {
 	AllowRouter bool        `json:"allow_router"`
 	Isolate     bool        `json:"isolate"`
 	PublicKey   string      `json:"public_key"`
+	PrivateKey  string      `json:"private_key"`
+	Peer        *store.Peer `json:"peer,omitempty"`
 	Clients     []clientDTO `json:"clients"`
 	ClientCount int         `json:"client_count"`
 }
@@ -338,6 +342,7 @@ func toInstanceDTO(i store.Instance) instanceDTO {
 		Address4: i.Address4, Address6: i.Address6, MTU: i.MTU, DNS: i.DNS,
 		Endpoint: i.Endpoint, NAT: i.NAT, AllowRouter: i.AllowRouter, Isolate: i.IsolateClients,
 		ClientCount: len(i.Clients), Clients: []clientDTO{},
+		PrivateKey: i.PrivateKey, Peer: i.Peer,
 	}
 	if pub, err := wg.PublicOf(i.PrivateKey); err == nil {
 		out.PublicKey = pub
@@ -355,7 +360,8 @@ func toClientDTO(c store.Client) clientDTO {
 	}
 	return clientDTO{
 		ID: c.ID, Name: c.Name, Address4: c.Address4, Address6: c.Address6,
-		PublicKey: c.PublicKey, AllowedIPs: c.ClientAllowedIPs, DNS: c.ClientDNS,
+		PublicKey: c.PublicKey, PrivateKey: c.PrivateKey, PresharedKey: c.PresharedKey,
+		AllowedIPs: c.ClientAllowedIPs, DNS: c.ClientDNS,
 		MTU: c.ClientMTU, RemoteSubnets: subnets, Expires: c.Expires, Disabled: c.Disabled,
 	}
 }

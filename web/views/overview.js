@@ -36,32 +36,69 @@ function instanceCard(ctx, inst) {
 function newInstanceModal(ctx) {
 	const { api, t, render } = ctx;
 	const name = el('input', { class: 'form-control wgn-mono', placeholder: 'wgn0' });
+	const role = el('select', { class: 'form-select' }, [
+		el('option', { value: 'server' }, [t('服务端（接受客户端连接）', 'Server (accept clients)')]),
+		el('option', { value: 'client' }, [t('客户端（连到上级节点）', 'Client (connect upstream)')]),
+	]);
+	const mtu = el('input', { class: 'form-control wgn-mono', placeholder: '1420' });
+
+	// 服务端字段
 	const endpoint = el('input', { class: 'form-control wgn-mono', placeholder: t('vpn.example.com 或公网 IP', 'vpn.example.com or public IP') });
 	const port = el('input', { class: 'form-control wgn-mono', placeholder: t('留空自动分配', 'auto if empty') });
 	const cidr = el('input', { class: 'form-control wgn-mono', placeholder: '10.8.0.1/24' });
-	const mtu = el('input', { class: 'form-control wgn-mono', placeholder: '1420' });
 	const nat = el('input', { class: 'form-check-input', type: 'checkbox' });
 	nat.checked = true;
 	const allow = el('input', { class: 'form-check-input', type: 'checkbox' });
 	const isolate = el('input', { class: 'form-check-input', type: 'checkbox' });
+
+	// 客户端字段
+	const cAddr = el('input', { class: 'form-control wgn-mono', placeholder: '10.9.0.2/32' });
+	const cPriv = el('input', { class: 'form-control wgn-mono', placeholder: t('留空自动生成', 'auto if empty') });
+	const cPub = el('input', { class: 'form-control wgn-mono', placeholder: t('上级节点的公钥', 'Upstream public key') });
+	const cPsk = el('input', { class: 'form-control wgn-mono', placeholder: t('可选', 'Optional') });
+	const cEp = el('input', { class: 'form-control wgn-mono', placeholder: 'vpn.example.com:51820' });
+	const cAllowed = el('input', { class: 'form-control wgn-mono', value: '0.0.0.0/0' });
+	const cKa = el('input', { class: 'form-control wgn-mono', value: '25' });
 
 	const toggle = (input, label) => el('label', { class: 'form-check form-switch' }, [
 		input,
 		el('span', { class: 'form-check-label' }, [label]),
 	]);
 
+	const serverBox = el('div', {}, [
+		field(t('公网地址', 'Endpoint'), endpoint, t('写入客户端配置，可稍后修改', 'Written into client configs')),
+		field(t('监听端口', 'Listen port'), port),
+		field(t('隧道地址', 'Tunnel address'), cidr),
+		toggle(nat, t('开启 NAT（客户端可经本机上网）', 'Enable NAT')),
+		toggle(allow, t('允许访问路由器', 'Allow access to router')),
+		toggle(isolate, t('客户端互相隔离', 'Isolate clients')),
+	]);
+	const clientBox = el('div', { style: 'display:none' }, [
+		field(t('本机隧道地址', 'Tunnel address'), cAddr, t('从上级节点分配，例如 10.9.0.2/32', 'Assigned upstream, e.g. 10.9.0.2/32')),
+		field(t('本机私钥', 'Private key'), cPriv, t('留空自动生成', 'Generated if empty')),
+		field(t('上级公钥', 'Upstream public key'), cPub),
+		field(t('预共享密钥', 'Preshared key'), cPsk, t('可选', 'Optional')),
+		field(t('上级 Endpoint', 'Upstream endpoint'), cEp, t('host:port', 'host:port')),
+		field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('0.0.0.0/0 表示全部流量走隧道（自动配置策略路由）', '0.0.0.0/0 routes all traffic through the tunnel')),
+		field(t('保活间隔', 'Keepalive'), cKa, t('秒，0 表示关闭', 'seconds, 0 disables')),
+	]);
+
+	role.addEventListener('change', () => {
+		const isClient = role.value === 'client';
+		serverBox.style.display = isClient ? 'none' : '';
+		clientBox.style.display = isClient ? '' : 'none';
+	});
+
 	const submit = el('button', { class: 'btn btn-primary' }, [t('创建', 'Create')]);
 	const m = modal({
 		title: t('新建实例', 'New instance'),
+		size: 'modal-lg',
 		body: [
 			field(t('实例名', 'Name'), name, t('必须以 wgn 开头，例如 wgn0', 'Must start with wgn, e.g. wgn0')),
-			field(t('公网地址', 'Endpoint'), endpoint, t('写入客户端配置，可稍后修改', 'Written into client configs')),
-			field(t('监听端口', 'Listen port'), port),
-			field(t('隧道地址', 'Tunnel address'), cidr),
+			field(t('角色', 'Role'), role),
 			field('MTU', mtu),
-			toggle(nat, t('开启 NAT（客户端可经本机上网）', 'Enable NAT')),
-			toggle(allow, t('允许访问路由器', 'Allow access to router')),
-			toggle(isolate, t('客户端互相隔离', 'Isolate clients')),
+			serverBox,
+			clientBox,
 		],
 		footer: [el('button', { class: 'btn btn-link', onclick: () => m.close() }, [t('取消', 'Cancel')]), submit],
 	});
@@ -69,16 +106,30 @@ function newInstanceModal(ctx) {
 	submit.addEventListener('click', async () => {
 		submit.disabled = true;
 		try {
-			const body = {
-				name: name.value.trim(),
-				endpoint: endpoint.value.trim(),
-				nat: nat.checked,
-				allow_router: allow.checked,
-				isolate_clients: isolate.checked,
-			};
-			if (port.value.trim()) body.listen_port = Number(port.value.trim());
-			if (cidr.value.trim()) body.address4 = cidr.value.trim();
-			if (mtu.value.trim()) body.mtu = Number(mtu.value.trim());
+			const body = { name: name.value.trim(), role: role.value };
+			if (mtu.value.trim())
+				body.mtu = Number(mtu.value.trim());
+			if (role.value === 'client') {
+				body.address4 = cAddr.value.trim();
+				if (cPriv.value.trim())
+					body.private_key = cPriv.value.trim();
+				body.peer = {
+					public_key: cPub.value.trim(),
+					preshared_key: cPsk.value.trim(),
+					endpoint: cEp.value.trim(),
+					allowed_ips: cAllowed.value.split(',').map(x => x.trim()).filter(Boolean),
+					keepalive: Number(cKa.value.trim() || 0),
+				};
+			} else {
+				body.endpoint = endpoint.value.trim();
+				body.nat = nat.checked;
+				body.allow_router = allow.checked;
+				body.isolate_clients = isolate.checked;
+				if (port.value.trim())
+					body.listen_port = Number(port.value.trim());
+				if (cidr.value.trim())
+					body.address4 = cidr.value.trim();
+			}
 			await api.post('/instances', body);
 			toast(t('实例已创建', 'Instance created'), 'success');
 			m.close();

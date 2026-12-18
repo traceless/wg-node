@@ -266,6 +266,98 @@ func SetDown(name string) error {
 	return netlink.LinkSetDown(link)
 }
 
+// SetFirewallMark 给设备打 fwmark，使隧道自身的外出报文能绕过隧道路由。
+func SetFirewallMark(name string, mark int) error {
+	c, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return c.ConfigureDevice(name, wgtypes.Config{FirewallMark: &mark})
+}
+
+// EnsurePolicyRouting 为「全局接管」的客户端接口建立 fwmark 策略路由。
+// 等价于 wg-quick 的做法：not fwmark M lookup T / suppress_prefixlength 0 lookup main。
+func EnsurePolicyRouting(name string, mark, table int) error {
+	link, err := netlink.LinkByName(name)
+	if err != nil {
+		return err
+	}
+	if err := SetFirewallMark(name, mark); err != nil {
+		return err
+	}
+	defaultDst := &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}
+	if err := netlink.RouteReplace(&netlink.Route{
+		LinkIndex: link.Attrs().Index,
+		Dst:       defaultDst,
+		Table:     table,
+	}); err != nil {
+		return fmt.Errorf("写入策略路由表失败: %w", err)
+	}
+	r1 := netlink.NewRule()
+	r1.Family = netlink.FAMILY_V4
+	r1.Priority = 10000 + table%1000
+	r1.Invert = true
+	r1.Mark = uint32(mark)
+	fullMask := uint32(0xffffffff)
+	r1.Mask = &fullMask
+	r1.Table = table
+	if err := ensureRule(r1); err != nil {
+		return err
+	}
+	r2 := netlink.NewRule()
+	r2.Family = netlink.FAMILY_V4
+	r2.Priority = 10001 + table%1000
+	r2.Table = unix.RT_TABLE_MAIN
+	r2.SuppressPrefixlen = 0
+	return ensureRule(r2)
+}
+
+func ensureRule(r *netlink.Rule) error {
+	rules, err := netlink.RuleList(netlink.FAMILY_V4)
+	if err != nil {
+		return err
+	}
+	for _, x := range rules {
+		if x.Priority == r.Priority {
+			return nil
+		}
+	}
+	if err := netlink.RuleAdd(r); err != nil {
+		return fmt.Errorf("写入策略路由规则失败: %w", err)
+	}
+	return nil
+}
+
+// ClearPolicyRouting 删除该接口的策略路由规则与表。
+func ClearPolicyRouting(mark, table int) {
+	rules, err := netlink.RuleList(netlink.FAMILY_V4)
+	if err == nil {
+		for _, r := range rules {
+			if r.Table == table || (r.Mark == uint32(mark) && r.Invert) {
+				_ = netlink.RuleDel(&r)
+			}
+		}
+	}
+	if routes, err := netlink.RouteList(nil, netlink.FAMILY_V4); err == nil {
+		for _, r := range routes {
+			if r.Table == table {
+				_ = netlink.RouteDel(&r)
+			}
+		}
+	}
+}
+
+// PolicyIDs 由实例名推导 fwmark 与路由表号（稳定且不易冲突）。
+func PolicyIDs(name string) (int, int) {
+	h := 0
+	for _, ch := range name {
+		h = (h*31 + int(ch)) % 100000
+	}
+	id := 2000 + h%800
+	return id, id
+}
+
 // RouteExists 判断到指定网段、经指定接口的路由是否存在。
 func RouteExists(name, cidr string) bool {
 	link, err := netlink.LinkByName(name)

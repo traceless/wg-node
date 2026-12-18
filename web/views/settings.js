@@ -14,6 +14,84 @@ export default async function settingsView(ctx) {
 	const { api, t, name, render, go } = ctx;
 	if (!name) return el('div', { class: 'alert alert-warning' }, [t('缺少实例名', 'Missing instance name')]);
 	const inst = await api.get('/instances/' + name);
+
+	// 客户端角色：编辑上游节点参数
+	if (inst.role === 'client') {
+		const p = inst.peer || {};
+		const cEnabled = el('input', { class: 'form-check-input', type: 'checkbox' });
+		cEnabled.checked = !!inst.enabled;
+		const cAddr = el('input', { class: 'form-control wgn-mono', value: inst.address4 || '' });
+		const cMtu = el('input', { class: 'form-control wgn-mono', value: String(inst.mtu || 1420) });
+		const cPriv = el('input', { class: 'form-control wgn-mono', value: inst.private_key || '' });
+		const cPub = el('input', { class: 'form-control wgn-mono', value: p.public_key || '' });
+		const cPsk = el('input', { class: 'form-control wgn-mono', value: p.preshared_key || '' });
+		const cEp = el('input', { class: 'form-control wgn-mono', value: p.endpoint || '', placeholder: 'host:port' });
+		const cAllowed = el('input', { class: 'form-control wgn-mono', value: (p.allowed_ips || []).join(', ') });
+		const cKa = el('input', { class: 'form-control wgn-mono', value: String(p.keepalive || 25) });
+
+		const saveBtn = el('button', { class: 'btn btn-primary' }, [t('保存', 'Save')]);
+		saveBtn.addEventListener('click', async () => {
+			saveBtn.disabled = true;
+			try {
+				await api.put('/instances/' + name, {
+					enabled: cEnabled.checked,
+					address4: cAddr.value.trim(),
+					mtu: Number(cMtu.value.trim()) || 0,
+					private_key: cPriv.value.trim(),
+					peer: {
+						public_key: cPub.value.trim(),
+						preshared_key: cPsk.value.trim(),
+						endpoint: cEp.value.trim(),
+						allowed_ips: cAllowed.value.split(',').map(x => x.trim()).filter(Boolean),
+						keepalive: Number(cKa.value.trim() || 0),
+					},
+				});
+				toast(t('已保存并应用', 'Saved and applied'), 'success');
+				render();
+			} catch (e) {
+				toast(e.message || String(e), 'danger');
+			} finally {
+				saveBtn.disabled = false;
+			}
+		});
+
+		const delBtn = el('button', { class: 'btn btn-outline-danger' }, [t('删除实例', 'Delete instance')]);
+		delBtn.addEventListener('click', async () => {
+			if (!window.confirm(t('删除后不可恢复，确认删除？', 'Delete permanently?')))
+				return;
+			try {
+				await api.del('/instances/' + name);
+				go('#/');
+			} catch (e) {
+				toast(e.message || String(e), 'danger');
+			}
+		});
+
+		return el('div', {}, [
+			card({
+				title: t('客户端实例', 'Client instance') + ' · ' + name,
+				subtitle: t('路由模式：', 'Route mode: ') + (p.route_mode === 'default' ? t('全局接管', 'All traffic') : t('按 AllowedIPs 分流', 'Split by AllowedIPs')),
+				body: [
+					switchRow(cEnabled, t('启用', 'Enabled')),
+					field(t('本机隧道地址', 'Tunnel address'), cAddr),
+					field('MTU', cMtu),
+					field(t('本机私钥', 'Private key'), cPriv),
+					field(t('上级公钥', 'Upstream public key'), cPub),
+					field(t('预共享密钥', 'Preshared key'), cPsk),
+					field(t('上级 Endpoint', 'Upstream endpoint'), cEp),
+					field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('包含 0.0.0.0/0 时自动配置 fwmark 策略路由', 'Includes 0.0.0.0/0 enables policy routing')),
+					field(t('保活间隔', 'Keepalive'), cKa),
+					saveBtn,
+				],
+			}),
+			card({
+				class: 'mt-3',
+				title: t('危险操作', 'Danger zone'),
+				body: delBtn,
+			}),
+		]);
+	}
+
 	const locked = (inst.client_count || 0) > 0;
 
 	const enabled = el('input', { class: 'form-check-input', type: 'checkbox' });
