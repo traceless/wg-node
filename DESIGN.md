@@ -292,6 +292,26 @@ table inet wg_node {
 
 平台差异集中在：**init 脚本、hotplug 钩子、包描述**三处，业务代码零分叉。
 
+### 8.1 OpenWrt 打包与安装
+
+```sh
+# 1) 交叉编译（默认 arm64，产物在 packaging/openwrt/files/usr/bin/）
+./packaging/openwrt/build.sh arm64
+
+# 2) 放入固件树编译成 apk/ipk
+cp -r packaging/openwrt <buildroot>/package/wg-node
+cd <buildroot> && make package/wg-node/compile V=s
+
+# 3) 安装后启用
+/etc/init.d/wg-node enable
+/etc/init.d/wg-node start
+```
+
+- 安装内容：`/usr/bin/wg-node`、`/etc/init.d/wg-node`（procd，`respawn 3600 5 5`）、`/etc/hotplug.d/iface/90-wg-node`、空目录 `/etc/wg-node/`
+- 依赖：`kmod-wireguard`、`nftables`、`kmod-nf-nat`、`kmod-nf-conntrack`
+- 首次启动在 syslog 打印随机管理口令；Web 端口 `7099`
+- 配置与备份在 `/etc/wg-node/`，随 sysupgrade 保留
+
 ## 9. 安全
 
 - 默认监听 `0.0.0.0:7099`，首次启动强制设置口令（或生成随机口令并打印）。
@@ -318,7 +338,7 @@ table inet wg_node {
 | M1 后端骨架 | 完成 | Debian（私有 netns）实测：建实例、加客户端、禁用/启用、到期禁用、重启对账 |
 | M2 防火墙 | 完成 | 已在私有 netns 内核对 UDP 放行 / NAT / 隔离 / 停用清理规则；真实连通性待设备验证 |
 | M3 前端 | 完成 | 原生 ES module + Tabler 卡片式 + 暗/亮主题；会话登录；二维码前端生成；真机浏览器验证待做 |
-| M4 OpenWrt 适配 | 未开始 | |
+| M4 OpenWrt 适配 | 完成（待设备实测） | 交叉编译静态 arm64 二进制、procd 启动脚本、hotplug 对账、OpenWrt 包定义 |
 | M5 运维能力 | 未开始 | |
 | M6 客户端模式 | 未开始 | schema 已预留 `role` / `peer` |
 

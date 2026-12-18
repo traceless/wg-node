@@ -3,3 +3,6 @@
 *.test
 /config.json
 /config.json.tmp
+
+# 交叉编译产物
+/packaging/openwrt/files/usr/bin/wg-node

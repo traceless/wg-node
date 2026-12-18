@@ -1,0 +1,8 @@
+#!/bin/sh
+# 网卡上下线时触发一次对账，用于 WAN 地址变化后刷新接口状态。
+# 只处理 ifup，且后台执行，避免阻塞 hotplug 队列。
+[ "$ACTION" = "ifup" ] || exit 0
+[ -x /usr/bin/wg-node ] || exit 0
+
+/usr/bin/wg-node -config /etc/wg-node/config.json -once >/dev/null 2>&1 &
+exit 0
