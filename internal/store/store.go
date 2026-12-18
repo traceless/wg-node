@@ -67,22 +67,31 @@ type Peer struct {
 
 // Instance 是一个 WireGuard 实例，角色为 server 或 client。
 type Instance struct {
-	Name           string   `json:"name"`
-	Role           string   `json:"role"`
-	Enabled        bool     `json:"enabled"`
-	PrivateKey     string   `json:"private_key"`
-	ListenPort     int      `json:"listen_port"`
-	Address4       string   `json:"address4"`
-	Address6       string   `json:"address6"`
-	MTU            int      `json:"mtu"`
-	DNS            string   `json:"dns"`
-	Endpoint       string   `json:"endpoint"`
-	NAT            bool     `json:"nat"`
-	AllowRouter    bool     `json:"allow_router"`
-	IsolateClients bool     `json:"isolate_clients"`
-	AllowLAN       bool     `json:"allow_lan"`
-	Clients        []Client `json:"clients,omitempty"`
-	Peer           *Peer    `json:"peer,omitempty"`
+	Name           string `json:"name"`
+	Role           string `json:"role"`
+	Enabled        bool   `json:"enabled"`
+	PrivateKey     string `json:"private_key"`
+	ListenPort     int    `json:"listen_port"`
+	Address4       string `json:"address4"`
+	Address6       string `json:"address6"`
+	MTU            int    `json:"mtu"`
+	DNS            string `json:"dns"`
+	Endpoint       string `json:"endpoint"`
+	NAT            bool   `json:"nat"`
+	AllowRouter    bool   `json:"allow_router"`
+	IsolateClients bool   `json:"isolate_clients"`
+	// AllowLANLegacy 是 0.6.3 之前的单一开关，加载时迁移到 AllowUpstream。
+	AllowLANLegacy bool `json:"allow_lan,omitempty"`
+	// AllowUpstream 允许上级节点主动访问本机 LAN（入方向，隧道→lan）。
+	AllowUpstream bool `json:"allow_upstream"`
+	// LANViaTunnel 允许本机 LAN 的流量经隧道出网（出方向，lan→隧道）。
+	LANViaTunnel bool `json:"lan_via_tunnel"`
+	// LANSnat 在 LAN 流量出隧道时做源地址转换，对端无需知道本机 LAN 网段。
+	LANSnat bool `json:"lan_snat"`
+	// LANSubnets 是允许走隧道的本机 LAN 网段，空时自动检测。
+	LANSubnets []string `json:"lan_subnets,omitempty"`
+	Clients    []Client `json:"clients,omitempty"`
+	Peer       *Peer    `json:"peer,omitempty"`
 }
 
 // Config 是磁盘上的完整配置。
@@ -155,6 +164,11 @@ func normalize(c *Config) {
 		}
 		if c.Instances[i].MTU == 0 {
 			c.Instances[i].MTU = 1420
+		}
+		// 旧版单一 allow_lan 语义是「允许上级访问本机内网」，迁移到新开关
+		if c.Instances[i].AllowLANLegacy {
+			c.Instances[i].AllowUpstream = true
+			c.Instances[i].AllowLANLegacy = false
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/traceless/wg-node/internal/core"
 	"github.com/traceless/wg-node/internal/store"
@@ -57,15 +58,24 @@ func (s *Server) importInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Config   string `json:"config"`
-		Name     string `json:"name"`
-		AllowLAN bool   `json:"allow_lan"`
+		Config        string   `json:"config"`
+		Name          string   `json:"name"`
+		AllowUpstream bool     `json:"allow_upstream"`
+		LANViaTunnel  bool     `json:"lan_via_tunnel"`
+		LANSnat       *bool    `json:"lan_snat"`
+		LANSubnets    []string `json:"lan_subnets"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	inst, err := s.svc.ImportInstance(body.Config, body.Name, body.AllowLAN)
+	inst, err := s.svc.ImportInstance(body.Config, core.InstanceInput{
+		Name:          body.Name,
+		AllowUpstream: body.AllowUpstream,
+		LANViaTunnel:  body.LANViaTunnel,
+		LANSnat:       body.LANSnat,
+		LANSubnets:    body.LANSubnets,
+	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid", err.Error())
 		return
@@ -119,7 +129,9 @@ func (s *Server) instances(w http.ResponseWriter, r *http.Request) {
 		cfg := s.svc.Config()
 		out := make([]instanceDTO, 0, len(cfg.Instances))
 		for _, i := range cfg.Instances {
-			out = append(out, toInstanceDTO(i))
+			d := toInstanceDTO(i)
+			attachRuntime(&d)
+			out = append(out, d)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"instances": out})
 	case http.MethodPost:
@@ -175,6 +187,24 @@ func (s *Server) instance(w http.ResponseWriter, r *http.Request, name string, r
 		return
 	}
 	switch rest[0] {
+	case "toggle":
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method", "方法不支持")
+			return
+		}
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := decode(r, &body); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
+			return
+		}
+		inst, err := s.svc.SetEnabled(name, body.Enabled)
+		if err != nil {
+			writeErr(w, statusOf(err), "toggle_failed", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, toInstanceDTO(inst))
 	case "backup":
 		s.backup(w, r, name)
 	case "status":
@@ -342,34 +372,64 @@ type clientDTO struct {
 }
 
 type instanceDTO struct {
-	Name        string      `json:"name"`
-	Role        string      `json:"role"`
-	Enabled     bool        `json:"enabled"`
-	ListenPort  int         `json:"listen_port"`
-	Address4    string      `json:"address4"`
-	Address6    string      `json:"address6"`
-	MTU         int         `json:"mtu"`
-	DNS         string      `json:"dns"`
-	Endpoint    string      `json:"endpoint"`
-	NAT         bool        `json:"nat"`
-	AllowRouter bool        `json:"allow_router"`
-	Isolate     bool        `json:"isolate"`
-	AllowLAN    bool        `json:"allow_lan"`
-	PublicKey   string      `json:"public_key"`
-	PrivateKey  string      `json:"private_key"`
-	Peer        *store.Peer `json:"peer,omitempty"`
-	Clients     []clientDTO `json:"clients"`
-	ClientCount int         `json:"client_count"`
+	Name          string      `json:"name"`
+	Role          string      `json:"role"`
+	Enabled       bool        `json:"enabled"`
+	ListenPort    int         `json:"listen_port"`
+	Address4      string      `json:"address4"`
+	Address6      string      `json:"address6"`
+	MTU           int         `json:"mtu"`
+	DNS           string      `json:"dns"`
+	Endpoint      string      `json:"endpoint"`
+	NAT           bool        `json:"nat"`
+	AllowRouter   bool        `json:"allow_router"`
+	Isolate       bool        `json:"isolate"`
+	AllowUpstream bool        `json:"allow_upstream"`
+	LANViaTunnel  bool        `json:"lan_via_tunnel"`
+	LANSnat       bool        `json:"lan_snat"`
+	LANSubnets    []string    `json:"lan_subnets"`
+	PublicKey     string      `json:"public_key"`
+	PrivateKey    string      `json:"private_key"`
+	Peer          *store.Peer `json:"peer,omitempty"`
+	Clients       []clientDTO `json:"clients"`
+	ClientCount   int         `json:"client_count"`
+	// Running / LastHandshakeSec 来自内核运行态，只用于列表展示。
+	Running          bool  `json:"running"`
+	LastHandshakeSec int64 `json:"last_handshake_sec"`
+}
+
+// attachRuntime 给列表 DTO 补充运行态摘要，失败时保持默认值（未运行）。
+func attachRuntime(d *instanceDTO) {
+	dev, err := wg.Status(d.Name)
+	if err != nil {
+		return
+	}
+	d.Running = true
+	for _, p := range dev.Peers {
+		if p.LastHandshake.IsZero() {
+			continue
+		}
+		sec := int64(time.Since(p.LastHandshake).Seconds())
+		if d.LastHandshakeSec < 0 || sec < d.LastHandshakeSec {
+			d.LastHandshakeSec = sec
+		}
+	}
 }
 
 func toInstanceDTO(i store.Instance) instanceDTO {
+	subnets := i.LANSubnets
+	if subnets == nil {
+		subnets = []string{}
+	}
 	out := instanceDTO{
 		Name: i.Name, Role: i.Role, Enabled: i.Enabled, ListenPort: i.ListenPort,
 		Address4: i.Address4, Address6: i.Address6, MTU: i.MTU, DNS: i.DNS,
 		Endpoint: i.Endpoint, NAT: i.NAT, AllowRouter: i.AllowRouter, Isolate: i.IsolateClients,
-		AllowLAN:    i.AllowLAN,
+		AllowUpstream: i.AllowUpstream, LANViaTunnel: i.LANViaTunnel,
+		LANSnat: i.LANSnat, LANSubnets: subnets,
 		ClientCount: len(i.Clients), Clients: []clientDTO{},
 		PrivateKey: i.PrivateKey, Peer: i.Peer,
+		LastHandshakeSec: -1,
 	}
 	if pub, err := wg.PublicOf(i.PrivateKey); err == nil {
 		out.PublicKey = pub

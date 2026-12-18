@@ -61,7 +61,7 @@ function showConfig(ctx, client, confText, instName) {
 	}
 
 	const m = modal({
-		title: t('客户端配置', 'Client config') + ' · ' + name,
+		title: t('设备端配置', 'Device config') + ' · ' + name,
 		size: 'modal-lg',
 		body: [
 			qrNode(confText),
@@ -92,10 +92,10 @@ function clientForm(ctx, inst, client) {
 	const preset = el('select', { class: 'form-select' }, presets.map(([v, l]) => el('option', { value: v }, [l])));
 	if (client) preset.value = '__custom__';
 	const allowed = el('input', { class: 'form-control wgn-mono', value: (client && client.allowed_ips) || '0.0.0.0/0', placeholder: '0.0.0.0/0' });
-	const dns = el('input', { class: 'form-control wgn-mono', value: (client && client.dns) || '' });
+	const dns = el('input', { class: 'form-control wgn-mono', value: (client && client.dns) || '', placeholder: '1.1.1.1' });
 	const mtu = el('input', { class: 'form-control wgn-mono', value: (client && client.mtu) || '', placeholder: t('默认 1420', 'Default 1420') });
 	const expires = el('input', { class: 'form-control', type: 'date', value: tsToDate(client && client.expires) });
-	const remote = el('input', { class: 'form-control wgn-mono', value: ((client && client.remote_subnets) || []).join(', ') });
+	const remote = el('input', { class: 'form-control wgn-mono', value: ((client && client.remote_subnets) || []).join(', '), placeholder: '192.168.20.0/24' });
 
 	preset.addEventListener('change', () => {
 		if (preset.value !== '__custom__') allowed.value = preset.value;
@@ -104,14 +104,14 @@ function clientForm(ctx, inst, client) {
 	return {
 		nodes: [
 			field(t('名称', 'Name'), name),
-			field(t('客户端 AllowedIPs', 'Client AllowedIPs'), preset),
+			field(t('设备端 AllowedIPs', 'Device AllowedIPs'), preset),
 			field('AllowedIPs', allowed),
 			el('div', { class: 'row' }, [
 				el('div', { class: 'col-md-4' }, [field('DNS', dns)]),
 				el('div', { class: 'col-md-4' }, [field('MTU', mtu)]),
 				el('div', { class: 'col-md-4' }, [field(t('到期时间', 'Expires'), expires)]),
 			]),
-			field(t('客户端侧子网', 'Remote subnets'), remote, t('逗号分隔，用于 site-to-side 互通', 'Comma separated, for site-to-site')),
+			field(t('设备端所在子网', 'Remote subnets'), remote, t('设备端所在内网网段，逗号分隔，如 192.168.20.0/24；用于站点互访', 'LAN subnets behind the device, comma separated')),
 		],
 		values: () => ({
 			name: name.value.trim(),
@@ -194,7 +194,7 @@ export default async function clientsView(ctx) {
 		const f = clientForm(ctx, inst, null);
 		const btn = el('button', { class: 'btn btn-primary' }, [t('创建', 'Create')]);
 		const m = modal({
-			title: t('添加客户端', 'Add client'),
+			title: t('添加设备端', 'Add device'),
 			body: f.nodes,
 			footer: [el('button', { class: 'btn btn-link', onclick: () => m.close() }, [t('取消', 'Cancel')]), btn],
 		});
@@ -203,7 +203,7 @@ export default async function clientsView(ctx) {
 			try {
 				const res = await api.post('/instances/' + name + '/clients', f.values());
 				m.close();
-				toast(t('客户端已创建', 'Client created'), 'success');
+				toast(t('设备端已创建', 'Device created'), 'success');
 				clients = (await api.get('/instances/' + name)).clients || [];
 				renderTable();
 				showConfig(ctx, res.client, res.config, name);
@@ -219,7 +219,7 @@ export default async function clientsView(ctx) {
 		const f = clientForm(ctx, inst, c);
 		const btn = el('button', { class: 'btn btn-primary' }, [t('保存', 'Save')]);
 		const m = modal({
-			title: t('编辑客户端', 'Edit client') + ' · ' + c.name,
+			title: t('编辑设备端', 'Edit device') + ' · ' + c.name,
 			body: f.nodes,
 			footer: [el('button', { class: 'btn btn-link', onclick: () => m.close() }, [t('取消', 'Cancel')]), btn],
 		});
@@ -253,8 +253,8 @@ export default async function clientsView(ctx) {
 	function remove(c) {
 		const btn = el('button', { class: 'btn btn-danger' }, [t('确认删除', 'Delete')]);
 		const m = modal({
-			title: t('删除客户端', 'Delete client'),
-			body: el('p', {}, [t('将删除该客户端及其密钥记录。', 'Removes the client and its keys.')]),
+			title: t('删除设备端', 'Delete device'),
+			body: el('p', {}, [t('将删除该设备端及其密钥记录。', 'Removes the device and its keys.')]),
 			footer: [el('button', { class: 'btn btn-link', onclick: () => m.close() }, [t('取消', 'Cancel')]), btn],
 		});
 		btn.addEventListener('click', async () => {
@@ -284,12 +284,12 @@ export default async function clientsView(ctx) {
 	return el('div', {}, [
 		el('div', { class: 'd-flex justify-content-between align-items-center mb-3' }, [
 			el('div', {}, [
-				el('h2', { class: 'm-0' }, [t('客户端', 'Clients') + ' · ' + name]),
+				el('h2', { class: 'm-0' }, [t('设备端', 'Devices') + ' · ' + name]),
 				el('div', { class: 'text-secondary small' }, [(inst.address4 || '') + (inst.endpoint ? ' · ' + inst.endpoint : '')]),
 			]),
 			el('div', {}, [
 				el('button', { class: 'btn btn-outline-secondary me-2', onclick: () => go('#/overview') }, [t('返回', 'Back')]),
-				el('button', { class: 'btn btn-primary', onclick: add }, [t('添加客户端', 'Add client')]),
+				el('button', { class: 'btn btn-primary', onclick: add }, [t('添加设备端', 'Add device')]),
 			]),
 		]),
 		card({ body: tableBox }),

@@ -220,6 +220,19 @@ func SyncRoutes(name string, desired []string) error {
 	if err != nil {
 		return err
 	}
+	// 接口自身地址的直连路由必须保留。SyncAddrs 用 RouteReplace 补的直连路由
+	// proto 是 boot 而不是 kernel，只按 proto 跳过仍会把它删掉，导致隧道回程
+	// 流量无路可走（"能连不能上"），并且健康检查每轮都判定不一致而反复下发。
+	self := map[string]bool{}
+	if addrs, aerr := netlink.AddrList(link, netlink.FAMILY_ALL); aerr == nil {
+		for _, a := range addrs {
+			if a.IPNet == nil {
+				continue
+			}
+			self[a.IPNet.String()] = true
+			self[(&net.IPNet{IP: a.IP.Mask(a.IPNet.Mask), Mask: a.IPNet.Mask}).String()] = true
+		}
+	}
 	for _, r := range routes {
 		if r.Dst == nil || r.LinkIndex != link.Attrs().Index {
 			continue
@@ -227,6 +240,9 @@ func SyncRoutes(name string, desired []string) error {
 		// 内核为接口地址自动生成的直连路由（proto kernel）不能删，
 		// 删掉后隧道的回程流量会按默认路由发到 WAN，表现为"能连不能上"。
 		if r.Protocol == unix.RTPROT_KERNEL {
+			continue
+		}
+		if self[r.Dst.String()] {
 			continue
 		}
 		// 只管理主表路由，策略路由表（客户端全局接管）不能动
@@ -290,6 +306,10 @@ func EnsurePolicyRouting(name string, mark, table int) error {
 	if err := SetFirewallMark(name, mark); err != nil {
 		return err
 	}
+	// 策略表里必须同时保留本机直连/内网路由，否则接管期间连管理面（同网段 SSH/Web）
+	// 也会被塞进隧道；对端不允许转发到 LAN 时表现为整机失联。
+	flushPolicyTable(table)
+	copyMainRoutes(table, link.Attrs().Index)
 	defaultDst := &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}
 	if err := netlink.RouteReplace(&netlink.Route{
 		LinkIndex: link.Attrs().Index,
@@ -315,6 +335,44 @@ func EnsurePolicyRouting(name string, mark, table int) error {
 	r2.Table = unix.RT_TABLE_MAIN
 	r2.SuppressPrefixlen = 0
 	return ensureRule(r2)
+}
+
+// flushPolicyTable 清空策略表里的历史路由，避免旧实例残留。
+func flushPolicyTable(table int) {
+	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Table: table}, netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return
+	}
+	for _, r := range routes {
+		rr := r
+		netlink.RouteDel(&rr)
+	}
+}
+
+// copyMainRoutes 把 main 表中的非默认路由复制进策略表，
+// 保证内网、直连与管理网段在接管期间仍走本地接口。
+func copyMainRoutes(table, tunnelIndex int) {
+	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Table: unix.RT_TABLE_MAIN}, netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return
+	}
+	for _, r := range routes {
+		if r.Dst == nil || r.Dst.Mask == nil {
+			continue
+		}
+		if ones, _ := r.Dst.Mask.Size(); ones == 0 {
+			continue // 默认路由由策略表自己的 default 接管
+		}
+		if r.LinkIndex == tunnelIndex {
+			continue
+		}
+		nr := r
+		nr.Table = table
+		nr.Protocol = unix.RTPROT_BOOT
+		nr.Flags = 0
+		nr.MultiPath = nil
+		netlink.RouteReplace(&nr)
+	}
 }
 
 func ensureRule(r *netlink.Rule) error {
@@ -462,7 +520,40 @@ func IPv4Subnets() ([]string, error) {
 	return out, nil
 }
 
+// PrimaryIPv4 返回本机第一个非回环、非 WireGuard 接口的 IPv4 地址，
+// 优先 br-lan，用作服务端「公网地址」的默认值。
+func PrimaryIPv4() string {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return ""
+	}
+	fallback := ""
+	for _, l := range links {
+		name := l.Attrs().Name
+		if name == "lo" || strings.HasPrefix(name, "wg") {
+			continue
+		}
+		addrs, err := netlink.AddrList(l, netlink.FAMILY_V4)
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if a.IP == nil || a.IP.IsLoopback() || a.IP.IsLinkLocalUnicast() {
+				continue
+			}
+			if name == "br-lan" {
+				return a.IP.String()
+			}
+			if fallback == "" {
+				fallback = a.IP.String()
+			}
+		}
+	}
+	return fallback
+}
+
 // LANSubnets 返回本机非 WAN、非 WireGuard 接口上的 IPv4 /24 网段，用于客户端分流预设。
+// 旁路由场景下默认路由所在接口同时也是 LAN 口，排除后为空时回退为全部候选。
 func LANSubnets() []string {
 	wan := ""
 	if routes, err := netlink.RouteList(nil, netlink.FAMILY_V4); err == nil {
@@ -480,10 +571,21 @@ func LANSubnets() []string {
 		return nil
 	}
 	seen := map[string]bool{}
-	out := []string{}
+	all := []string{}
+	nonWan := []string{}
+	add := func(dst []string, s string) []string {
+		if seen[s] {
+			return dst
+		}
+		seen[s] = true
+		return append(dst, s)
+	}
 	for _, l := range links {
 		name := l.Attrs().Name
-		if name == wan || name == "lo" || strings.HasPrefix(name, "wg") {
+		if name == "lo" || strings.HasPrefix(name, "wg") {
+			continue
+		}
+		if l.Attrs().OperState == netlink.OperDown {
 			continue
 		}
 		addrs, err := netlink.AddrList(l, netlink.FAMILY_V4)
@@ -495,11 +597,16 @@ func LANSubnets() []string {
 				continue
 			}
 			s := a.IP.Mask(net.CIDRMask(24, 32)).String() + "/24"
-			if !seen[s] {
-				seen[s] = true
-				out = append(out, s)
+			all = add(all, s)
+			if name != wan {
+				nonWan = add(nonWan, s)
 			}
 		}
+	}
+	out := nonWan
+	if len(out) == 0 {
+		// 旁路由：唯一的 LAN 口同时承载默认路由，不能当成 WAN 排除
+		out = all
 	}
 	sort.Strings(out)
 	return out

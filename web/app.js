@@ -59,13 +59,13 @@ function header(active) {
 	}, [t('退出', 'Sign out')]);
 
 	return el('header', { class: 'navbar navbar-expand-md d-print-none' }, [
-		el('div', { class: 'container-xl' }, [
+		el('div', { class: 'container-xl wgn-container' }, [
 			el('div', { class: 'navbar-brand wgn-brand' }, ['wg-node']),
 			el('div', { class: 'navbar-nav flex-row order-md-last align-items-center' }, [
 				el('div', { class: 'nav-item' }, [themeBtn]),
 				el('div', { class: 'nav-item ms-2' }, [logout]),
 			]),
-			el('div', { class: 'navbar-collapse show' }, [
+			el('div', { class: 'navbar-collapse' }, [
 				el('ul', { class: 'navbar-nav wgn-nav' }, [
 					navLink(t('实例', 'Instances'), '#/overview', active === 'overview'),
 					navLink(t('系统', 'System'), '#/system', active === 'system'),
@@ -105,7 +105,7 @@ async function render() {
 		setCleanup: (fn) => { state.cleanup = fn; },
 	};
 
-	const slot = el('div', { class: 'container-xl' }, [
+	const slot = el('div', { class: 'container-xl wgn-container' }, [
 		el('div', { class: 'text-secondary py-4 text-center' }, ['…']),
 	]);
 	root.append(

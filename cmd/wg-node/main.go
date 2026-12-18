@@ -18,7 +18,10 @@ import (
 	"github.com/traceless/wg-node/internal/store"
 )
 
-const version = "0.6.3-m6"
+const version = "0.6.4-m6"
+
+// defaultPassword 是首次启动时的默认管理口令，登录后应立即修改。
+const defaultPassword = "123456"
 
 func main() {
 	log.SetOutput(os.Stdout) // procd 下 stdout 记为 info，stderr 会被记为 err
@@ -40,10 +43,9 @@ func main() {
 	svc := core.New(st)
 	cfg := st.Snapshot()
 
-	// 首次启动生成随机管理口令，只在日志中打印一次。
+	// 首次启动使用固定默认口令，登录后可在「系统」页修改。
 	if cfg.Server.Auth.PassHash == "" {
-		pw := auth.RandomPassword(10)
-		hash, herr := auth.Hash(pw)
+		hash, herr := auth.Hash(defaultPassword)
 		if herr != nil {
 			log.Fatalf("生成口令失败: %v", herr)
 		}
@@ -53,7 +55,7 @@ func main() {
 		}); uerr != nil {
 			log.Fatalf("保存口令失败: %v", uerr)
 		}
-		log.Printf("首次启动：用户名 %s，初始口令 %s（请登录后在「系统」页修改）", cfg.Server.Auth.User, pw)
+		log.Printf("首次启动：用户名 %s，初始口令 %s（请登录后在「系统」页修改）", cfg.Server.Auth.User, defaultPassword)
 		cfg = st.Snapshot()
 	}
 

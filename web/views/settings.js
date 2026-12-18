@@ -28,8 +28,20 @@ export default async function settingsView(ctx) {
 		const cEp = el('input', { class: 'form-control wgn-mono', value: p.endpoint || '', placeholder: 'host:port' });
 		const cAllowed = el('input', { class: 'form-control wgn-mono', value: (p.allowed_ips || []).join(', ') });
 		const cKa = el('input', { class: 'form-control wgn-mono', value: String(p.keepalive || 25) });
-		const cLan = el('input', { class: 'form-check-input', type: 'checkbox' });
-		cLan.checked = !!inst.allow_lan;
+		const cUpstream = el('input', { class: 'form-check-input', type: 'checkbox' });
+		cUpstream.checked = !!inst.allow_upstream;
+		const cLanVia = el('input', { class: 'form-check-input', type: 'checkbox' });
+		cLanVia.checked = !!inst.lan_via_tunnel;
+		const cSnat = el('input', { class: 'form-check-input', type: 'checkbox' });
+		cSnat.checked = !!inst.lan_snat;
+		const cSubnets = el('input', { class: 'form-control wgn-mono', value: (inst.lan_subnets || []).join(', '), placeholder: '192.168.5.0/24' });
+		const lanExtra = el('div', { style: cLanVia.checked ? '' : 'display:none' }, [
+			switchRow(cSnat, t('自动 SNAT', 'Automatic SNAT'), t('把 LAN 源地址改写为隧道地址，上级节点无需知道本机网段', 'Rewrite LAN source to the tunnel address; no upstream config needed')),
+			field(t('本机 LAN 网段', 'Local LAN subnets'), cSubnets, t('逗号分隔；留空自动检测 br-lan 等接口', 'Comma separated; auto-detected when empty')),
+		]);
+		cLanVia.addEventListener('change', () => {
+			lanExtra.style.display = cLanVia.checked ? '' : 'none';
+		});
 
 		const saveBtn = el('button', { class: 'btn btn-primary' }, [t('保存', 'Save')]);
 		saveBtn.addEventListener('click', async () => {
@@ -37,7 +49,10 @@ export default async function settingsView(ctx) {
 			try {
 				await api.put('/instances/' + name, {
 					enabled: cEnabled.checked,
-					allow_lan: cLan.checked,
+					allow_upstream: cUpstream.checked,
+					lan_via_tunnel: cLanVia.checked,
+					lan_snat: cSnat.checked,
+					lan_subnets: cSubnets.value.split(',').map(x => x.trim()).filter(Boolean),
 					address4: cAddr.value.trim(),
 					mtu: Number(cMtu.value.trim()) || 0,
 					private_key: cPriv.value.trim(),
@@ -72,7 +87,7 @@ export default async function settingsView(ctx) {
 
 		return el('div', {}, [
 			card({
-				title: t('客户端实例', 'Client instance') + ' · ' + name,
+				title: t('客户端节点', 'Client node') + ' · ' + name,
 				subtitle: t('路由模式：', 'Route mode: ') + (p.route_mode === 'default' ? t('全局接管', 'All traffic') : t('按 AllowedIPs 分流', 'Split by AllowedIPs')),
 				body: [
 					switchRow(cEnabled, t('启用', 'Enabled')),
@@ -84,7 +99,9 @@ export default async function settingsView(ctx) {
 					field(t('上级 Endpoint', 'Upstream endpoint'), cEp),
 					field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('包含 0.0.0.0/0 时自动配置 fwmark 策略路由', 'Includes 0.0.0.0/0 enables policy routing')),
 					field(t('保活间隔', 'Keepalive'), cKa),
-					switchRow(cLan, t('允许上级访问本机内网', 'Allow upstream to reach this LAN'), t('同时在上级节点把本机内网网段加入本 peer 的 AllowedIPs', 'Also add this LAN subnet to this peer upstream')),
+					switchRow(cUpstream, t('允许上级访问本机内网', 'Allow upstream to reach this LAN'), t('入方向：还需在上级节点把本机内网网段加入本 peer 的 AllowedIPs', 'Inbound: also add this LAN subnet to this peer upstream')),
+					switchRow(cLanVia, t('本机 LAN 经隧道出网', 'Route local LAN through tunnel'), t('出方向：允许本机 LAN 设备端经隧道上网', 'Outbound: let LAN devices use the tunnel')),
+					lanExtra,
 					saveBtn,
 				],
 			}),
@@ -106,7 +123,7 @@ export default async function settingsView(ctx) {
 	const addr6 = el('input', { class: 'form-control wgn-mono', value: inst.address6 || '', placeholder: 'fd00:8::1/64' });
 	addr6.disabled = locked;
 	const mtu = el('input', { class: 'form-control wgn-mono', value: String(inst.mtu || 1420) });
-	const dns = el('input', { class: 'form-control wgn-mono', value: inst.dns || '' });
+	const dns = el('input', { class: 'form-control wgn-mono', value: inst.dns || '1.1.1.1' });
 	const endpoint = el('input', { class: 'form-control wgn-mono', value: inst.endpoint || '' });
 	const nat = el('input', { class: 'form-check-input', type: 'checkbox' });
 	nat.checked = !!inst.nat;
@@ -147,7 +164,7 @@ export default async function settingsView(ctx) {
 		const btn = el('button', { class: 'btn btn-danger' }, [t('确认删除', 'Delete')]);
 		const m = modal({
 			title: t('删除实例', 'Delete instance'),
-			body: el('p', {}, [t('将删除实例及其全部客户端、防火墙规则，不可恢复。', 'This removes the instance, all clients and firewall rules.')]),
+			body: el('p', {}, [t('将删除实例及其全部设备端、防火墙规则，不可恢复。', 'This removes the instance, all devices and firewall rules.')]),
 			footer: [el('button', { class: 'btn btn-link', onclick: () => m.close() }, [t('取消', 'Cancel')]), btn],
 		});
 		btn.addEventListener('click', async () => {
@@ -175,16 +192,16 @@ export default async function settingsView(ctx) {
 				el('div', { class: 'col-md-6' }, [field('MTU', mtu, t('默认 1420', 'Default 1420'))]),
 			]),
 			el('div', { class: 'row' }, [
-				el('div', { class: 'col-md-6' }, [field(t('隧道 IPv4', 'Tunnel IPv4'), addr4, locked ? t('已有客户端时不可修改', 'Locked while clients exist') : '')]),
+				el('div', { class: 'col-md-6' }, [field(t('隧道 IPv4', 'Tunnel IPv4'), addr4, locked ? t('已有设备端时不可修改', 'Locked while devices exist') : '')]),
 				el('div', { class: 'col-md-6' }, [field(t('隧道 IPv6', 'Tunnel IPv6'), addr6, t('可选，例如 fd00:8::1/64', 'Optional, e.g. fd00:8::1/64'))]),
 			]),
 			el('div', { class: 'row' }, [
-				el('div', { class: 'col-md-6' }, [field(t('客户端 DNS', 'Client DNS'), dns)]),
-				el('div', { class: 'col-md-6' }, [field(t('公网地址', 'Endpoint'), endpoint, t('写入客户端配置，支持域名', 'Written into client configs'))]),
+				el('div', { class: 'col-md-6' }, [field(t('设备端 DNS', 'Device DNS'), dns, t('作为设备端配置的默认 DNS，设备端单独填写时优先', 'Default DNS for device configs; per-device value wins'))]),
+				el('div', { class: 'col-md-6' }, [field(t('公网地址', 'Endpoint'), endpoint, t('写入设备端配置，支持域名；留空取本机网卡地址', 'Written into device configs; empty uses local address'))]),
 			]),
 			switchRow(nat, t('开启 NAT', 'Enable NAT'), t('对隧道网段做 masquerade，仅作用于出非本接口的流量', 'Masquerade tunnel subnet towards non-tunnel interfaces')),
-			switchRow(allow, t('允许访问路由器', 'Allow access to router'), t('关闭时客户端只能访问隧道内地址', 'When off, clients cannot reach router services')),
-			switchRow(isolate, t('客户端互相隔离', 'Isolate clients'), t('阻断同实例客户端之间的转发', 'Drop client-to-client forwarding')),
+			switchRow(allow, t('允许访问内网', 'Allow access to LAN'), t('关闭时设备端只能使用隧道地址，无法访问内网服务', 'When off, devices can only reach tunnel addresses')),
+			switchRow(isolate, t('设备端互相隔离', 'Isolate devices'), t('阻断同实例设备端之间的转发', 'Drop device-to-device forwarding')),
 			saveBtn,
 		],
 	});
@@ -193,7 +210,7 @@ export default async function settingsView(ctx) {
 		class: 'mt-3',
 		title: t('删除实例', 'Delete instance'),
 		body: [
-			el('p', { class: 'text-secondary' }, [t('删除后接口与全部客户端一并消失。', 'Removes the interface and every client.')]),
+			el('p', { class: 'text-secondary' }, [t('删除后接口与全部设备端一并消失。', 'Removes the interface and every device.')]),
 			el('button', { class: 'btn btn-outline-danger', onclick: confirmDelete }, [t('删除实例', 'Delete instance')]),
 		],
 	});
@@ -230,7 +247,7 @@ export default async function settingsView(ctx) {
 			title: t('恢复备份', 'Restore backup') + ' · ' + name,
 			size: 'modal-lg',
 			body: [
-				el('p', { class: 'text-secondary' }, [t('将覆盖当前实例的设置与全部客户端。', 'This overwrites current settings and all clients.')]),
+				el('p', { class: 'text-secondary' }, [t('将覆盖当前实例的设置与全部设备端。', 'This overwrites current settings and all devices.')]),
 				file,
 				ta,
 			],
@@ -257,7 +274,7 @@ export default async function settingsView(ctx) {
 		class: 'mt-3',
 		title: t('备份与恢复', 'Backup & restore'),
 		body: [
-			el('p', { class: 'text-secondary' }, [t('备份包含服务器私钥与全部客户端私钥，请妥善保管。', 'The backup contains server and client private keys.')]),
+			el('p', { class: 'text-secondary' }, [t('备份包含服务器私钥与全部设备端私钥，请妥善保管。', 'The backup contains server and device private keys.')]),
 			el('div', { class: 'btn-list' }, [
 				el('button', { class: 'btn btn-outline-secondary', onclick: exportBackup }, [t('导出备份', 'Export')]),
 				el('button', { class: 'btn btn-outline-secondary', onclick: showRestore }, [t('恢复备份', 'Restore')]),

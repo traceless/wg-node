@@ -1,4 +1,4 @@
-// Package auth 提供口令哈希与随机口令生成。
+// Package auth 提供口令哈希与校验。
 package auth
 
 import (
@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -62,19 +61,4 @@ func Verify(encoded, password string) bool {
 	}
 	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1
-}
-
-// RandomPassword 生成易读的随机口令（去掉了易混淆字符）。
-func RandomPassword(n int) string {
-	const alphabet = "abcdefghijkmnpqrstuvwxyz23456789"
-	out := make([]byte, n)
-	for i := range out {
-		idx, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
-		if err != nil {
-			out[i] = alphabet[0]
-			continue
-		}
-		out[i] = alphabet[idx.Int64()]
-	}
-	return string(out)
 }

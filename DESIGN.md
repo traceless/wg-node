@@ -155,9 +155,9 @@
 
 约束：
 
-- `role=server` 时 `address4` 仅支持 `/24`（客户端地址池按 /24 计算），`address6` 仅支持 `/64`。
+- `role=server` 时 `address4` 仅支持 `/24`（设备端地址池按 /24 计算），`address6` 仅支持 `/64`。
 - `role=client` 时 `address4/6` 为任意合法 CIDR（由服务端分配），`allowed_ips` 支持任意列表。
-- 私钥只存本机，导出客户端配置时使用；文件权限 `0600`。
+- 私钥只存本机，导出设备端配置时使用；文件权限 `0600`。
 - `version` 用于将来做 schema 迁移。
 
 ## 4. 数据面实现
@@ -167,7 +167,7 @@
 | 操作 | 实现 |
 |---|---|
 | 创建 | `rtnl` 新建 `wgn0`，类型 `wireguard`；已存在则复用（幂等） |
-| 配置下发 | `wgctrl.ConfigureDevice()`：**整设备期望态替换**，内核按差异增量更新（等价 `wg syncconf`，不重建接口、不断流） |
+| 配置下发 | `wgctrl.ConfigureDevice()`：**整设备端期望态替换**，内核按差异增量更新（等价 `wg syncconf`，不重建接口、不断流） |
 | 地址 | `rtnl.AddrAdd/AddrReplace/AddrDel`；期望态对比后增删 |
 | 路由 | 服务端：`remote_subnets` → `scope link` 路由；客户端：`allowed_ips` → 按 `route_mode` 处理（见 4.3） |
 | MTU | `rtnl.LinkSetMTU` |
@@ -183,9 +183,9 @@
 1. 读配置 → 生成期望态（接口、地址、peer、路由、nft 表）。
 2. 读实际态（netlink dump + `nft list`）。
 3. 差异应用；失败记录 `last_error` 并在 API 暴露。
-4. 设备缺失则重建（覆盖「重启后未创建」「被外部删除」）。
+4. 设备端缺失则重建（覆盖「重启后未创建」「被外部删除」）。
 
-客户端实例额外：每 30 秒检查最近握手时间，超过阈值（如 180s）则重新解析 endpoint 并 `ConfigureDevice` 刷新，避免 DDNS 变更后长期失联。
+客户端节点额外：每 30 秒检查最近握手时间，超过阈值（如 180s）则重新解析 endpoint 并 `ConfigureDevice` 刷新，避免 DDNS 变更后长期失联。
 
 ### 4.3 客户端模式的路由处理
 
@@ -199,7 +199,7 @@
 
 `policy` 模式要点（与 `wg-quick` 的做法一致）：
 
-1. 设备设 `fwmark = 0xca6c`，WireGuard 自身发出的加密包带该标记；
+1. 设备端设 `fwmark = 0xca6c`，WireGuard 自身发出的加密包带该标记；
 2. `ip rule add not fwmark 0xca6c table 51820` + `ip rule add table main suppress_prefixlength 0`；
 3. 表 `51820` 内放 `allowed_ips` 对应的默认路由；
 4. 这样「业务流量走隧道、隧道自身的 UDP 包走真实网关」，不需要手工给 endpoint 加 host 路由。
@@ -232,7 +232,7 @@ table inet wg_node {
 }
 ```
 
-- 服务端角色：input 放行监听端口，forward 处理客户端互访与出网，postrouting 做 tunnel→WAN 的 SNAT。
+- 服务端角色：input 放行监听端口，forward 处理设备端互访与出网，postrouting 做 tunnel→WAN 的 SNAT。
 - 客户端角色：若需要「本机 LAN 经隧道访问对端」（把本节点当出口），加一条 LAN→tunnel 的 SNAT，默认关闭；`allow_router` 语义此时表示「是否接受来自隧道对端访问本机」。
 
 ### 5.2 应用方式
@@ -258,9 +258,9 @@ table inet wg_node {
 | DELETE | `/api/v1/instances/{name}` | 删除实例及其对端与防火墙规则 |
 | GET | `/api/v1/instances/{name}` | 设置 + 对端列表 |
 | PUT | `/api/v1/instances/{name}` | 更新设置（增量生效，不断流） |
-| POST | `/api/v1/instances/{name}/clients` | 服务端：新增客户端，返回 `.conf` |
-| PUT | `/api/v1/instances/{name}/clients/{id}` | 服务端：编辑客户端 |
-| DELETE | `/api/v1/instances/{name}/clients/{id}` | 服务端：删除客户端 |
+| POST | `/api/v1/instances/{name}/clients` | 服务端：新增设备端，返回 `.conf` |
+| PUT | `/api/v1/instances/{name}/clients/{id}` | 服务端：编辑设备端 |
+| DELETE | `/api/v1/instances/{name}/clients/{id}` | 服务端：删除设备端 |
 | POST | `/api/v1/instances/{name}/clients/{id}/toggle` | 服务端：启用/禁用 |
 | GET | `/api/v1/instances/{name}/clients/{id}/config` | 服务端：导出 `.conf` |
 | POST | `/api/v1/instances/{name}/clients/import` | 服务端：从 `.conf` 导入 |
@@ -274,7 +274,7 @@ table inet wg_node {
 ## 7. 前端
 
 - 形态：单页应用，原生 ES module，**无构建步骤**；静态文件与 JS 通过 `go:embed` 打进二进制。
-- 页面结构：顶部实例切换（含角色标识），左侧导航（概览/服务器设置/客户端/上游节点/系统），表格 + 弹窗表单，复用现有 wgmanager 的交互形态。
+- 页面结构：顶部实例切换（含角色标识），左侧导航（概览/服务器设置/设备端/上游节点/系统），表格 + 弹窗表单，复用现有 wgmanager 的交互形态。
 - 二维码：前端纯 JS 生成（Canvas/SVG），不依赖 LuCI 的 `uqr`。
 - 语言：简中 / English，跟随 `Accept-Language`，可手动切换（文案集中在 `web/i18n.js`）。
 - 轮询：状态接口 5 秒一次；`document.hidden` 时暂停。
@@ -309,12 +309,12 @@ cd <buildroot> && make package/wg-node/compile V=s
 
 - 安装内容：`/usr/bin/wg-node`、`/etc/init.d/wg-node`（procd，`respawn 3600 5 5`）、`/etc/hotplug.d/iface/90-wg-node`、空目录 `/etc/wg-node/`
 - 依赖：`kmod-wireguard`、`nftables`、`kmod-nf-nat`、`kmod-nf-conntrack`
-- 首次启动在 syslog 打印随机管理口令；Web 端口 `7099`
+- 首次启动使用默认管理口令 `123456`，登录后应立即修改；Web 端口 `7099`
 - 配置与备份在 `/etc/wg-node/`，随 sysupgrade 保留
 
 ## 9. 安全
 
-- 默认监听 `0.0.0.0:7099`，首次启动强制设置口令（或生成随机口令并打印）。
+- 默认监听 `0.0.0.0:7099`，首次启动口令为 `123456`，登录后应立即修改。
 - 口令存储 `argon2id`；会话 cookie `HttpOnly`、`SameSite=Strict`、可选 `Secure`。
 - 可选 TLS：自签证书由工具生成（`/etc/wg-node/tls/`）。
 - 单管理员角色；写操作记审计日志。
@@ -335,8 +335,8 @@ cd <buildroot> && make package/wg-node/compile V=s
 
 | 阶段 | 状态 | 说明 |
 |---|---|---|
-| M1 后端骨架 | 完成 | Debian（私有 netns）实测：建实例、加客户端、禁用/启用、到期禁用、重启对账 |
-| M2 防火墙 | 完成 | 已在私有 netns 内核对 UDP 放行 / NAT / 隔离 / 停用清理规则；真实连通性待设备验证 |
+| M1 后端骨架 | 完成 | Debian（私有 netns）实测：建实例、加设备端、禁用/启用、到期禁用、重启对账 |
+| M2 防火墙 | 完成 | 已在私有 netns 内核对 UDP 放行 / NAT / 隔离 / 停用清理规则；真实连通性待设备端验证 |
 | M3 前端 | 完成 | 原生 ES module + Tabler 卡片式 + 暗/亮主题；会话登录；二维码前端生成；真机浏览器验证待做 |
 | M4 OpenWrt 适配 | 完成 | XR30 实测：apk 安装/升级、procd 守护、重启对账、自动避让已有 wg 实例、nft 规则生效 |
 | M5 运维能力 | 未开始 | |

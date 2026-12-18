@@ -116,6 +116,7 @@ func writeForward(b *strings.Builder, cfg *store.Config) {
 }
 
 // writePostrouting 仅对开启 NAT 的实例做源地址转换。
+// 服务端角色转换隧道网段；客户端角色只把本机 LAN 网段在出隧道时转换。
 func writePostrouting(b *strings.Builder, cfg *store.Config) {
 	b.WriteString("\tchain postrouting {\n")
 	b.WriteString("\t\ttype nat hook postrouting priority srcnat; policy accept;\n")
@@ -128,6 +129,17 @@ func writePostrouting(b *strings.Builder, cfg *store.Config) {
 			continue
 		}
 		fmt.Fprintf(b, "\t\tip saddr %s oifname != \"%s\" masquerade comment \"%s NAT\"\n", subnet, i.Name, i.Name)
+	}
+	for _, i := range active(cfg) {
+		if i.Role != "client" || !i.LANViaTunnel || !i.LANSnat {
+			continue
+		}
+		for _, sub := range i.LANSubnets {
+			if _, _, err := net.ParseCIDR(sub); err != nil {
+				continue
+			}
+			fmt.Fprintf(b, "\t\tip saddr %s oifname \"%s\" masquerade comment \"%s LAN 出隧道\"\n", sub, i.Name, i.Name)
+		}
 	}
 	b.WriteString("\t}\n")
 }
@@ -151,11 +163,11 @@ func subnetOf(cidr string) string {
 	return n.String()
 }
 
-// EnsureForwarding 在存在 NAT 实例时确保内核开启 IPv4 转发。
+// EnsureForwarding 在需要转发（服务端 NAT 或本机 LAN 经隧道出网）时确保开启 IPv4 转发。
 func EnsureForwarding(cfg *store.Config) {
 	need := false
 	for _, i := range active(cfg) {
-		if i.NAT && i.Role == "server" {
+		if (i.NAT && i.Role == "server") || (i.Role == "client" && i.LANViaTunnel) {
 			need = true
 			break
 		}

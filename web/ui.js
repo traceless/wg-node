@@ -87,7 +87,20 @@ export function toast(message, type) {
 
 export async function copyText(text) {
 	try {
-		await navigator.clipboard.writeText(text);
+		if (navigator.clipboard && window.isSecureContext) {
+			await navigator.clipboard.writeText(text);
+		} else {
+			// HTTP 下 navigator.clipboard 不可用，退回 textarea 方案
+			const ta = document.createElement('textarea');
+			ta.value = text;
+			ta.style.position = 'fixed';
+			ta.style.opacity = '0';
+			document.body.appendChild(ta);
+			ta.select();
+			const ok = document.execCommand('copy');
+			document.body.removeChild(ta);
+			if (!ok) throw new Error('copy failed');
+		}
 		toast('已复制', 'success');
 	} catch (e) {
 		toast('复制失败，请手动选择文本', 'warning');

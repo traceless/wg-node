@@ -3,6 +3,7 @@ package fw
 import (
 	"bytes"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"sort"
@@ -63,9 +64,12 @@ func desiredSections(cfg *store.Config) map[string]map[string]string {
 		}
 
 		out[sec+"_to_wan"] = map[string]string{"type": "forwarding", "src": zone, "dest": "wan"}
-		// 客户端角色默认不允许上级访问本机内网；服务端角色保持双向放行
-		if i.Role != "client" || i.AllowLAN {
+		// 入方向：隧道 → 本机 LAN，允许上级主动访问本机内网
+		if i.Role != "client" || i.AllowUpstream {
 			out[sec+"_to_lan"] = map[string]string{"type": "forwarding", "src": zone, "dest": "lan"}
+		}
+		// 出方向：本机 LAN → 隧道，允许 LAN 设备经隧道出网
+		if i.Role != "client" || i.LANViaTunnel {
 			out["lan_to_"+sec] = map[string]string{"type": "forwarding", "src": "lan", "dest": zone}
 		}
 	}
@@ -188,12 +192,14 @@ func syncOpenWRT(cfg *store.Config) error {
 }
 
 // GenerateOpenWRT 在 OpenWrt 下只保留 fw4 不负责的部分：
-// 客户端隔离与隧道出网的源地址转换（fw4 的 zone masq 作用于出隧道方向，不是这里要的）。
+// 客户端隔离，以及隧道方向的源地址转换。
+// 客户端角色的 LAN 出网 SNAT 必须按 LAN 网段精确匹配，不能给 zone 加 masq，
+// 否则会连隧道进来又转发的流量一起改写。
 func GenerateOpenWRT(cfg *store.Config) string {
 	var b strings.Builder
 	b.WriteString("table inet wg_node\ndelete table inet wg_node\n")
 
-	iso, nat := false, false
+	iso, nat, lanNat := false, false, false
 	for _, i := range active(cfg) {
 		if i.IsolateClients {
 			iso = true
@@ -201,8 +207,11 @@ func GenerateOpenWRT(cfg *store.Config) string {
 		if i.NAT && i.Role == "server" && subnetOf(i.Address4) != "" {
 			nat = true
 		}
+		if i.Role == "client" && i.LANViaTunnel && i.LANSnat && len(i.LANSubnets) > 0 {
+			lanNat = true
+		}
 	}
-	if !iso && !nat {
+	if !iso && !nat && !lanNat {
 		return b.String()
 	}
 
@@ -219,7 +228,7 @@ func GenerateOpenWRT(cfg *store.Config) string {
 		}
 		b.WriteString("\t}\n")
 	}
-	if nat {
+	if nat || lanNat {
 		b.WriteString("\tchain postrouting {\n")
 		b.WriteString("\t\ttype nat hook postrouting priority srcnat; policy accept;\n")
 		for _, i := range active(cfg) {
@@ -231,6 +240,18 @@ func GenerateOpenWRT(cfg *store.Config) string {
 				continue
 			}
 			fmt.Fprintf(&b, "\t\tip saddr %s oifname != \"%s\" masquerade comment \"%s NAT\"\n", sub, i.Name, i.Name)
+		}
+		// 客户端角色：本机 LAN 经隧道出网时改写源地址，对端无需知道本机 LAN 网段
+		for _, i := range active(cfg) {
+			if i.Role != "client" || !i.LANViaTunnel || !i.LANSnat {
+				continue
+			}
+			for _, sub := range i.LANSubnets {
+				if _, _, err := net.ParseCIDR(sub); err != nil {
+					continue
+				}
+				fmt.Fprintf(&b, "\t\tip saddr %s oifname \"%s\" masquerade comment \"%s LAN 出隧道\"\n", sub, i.Name, i.Name)
+			}
 		}
 		b.WriteString("\t}\n")
 	}

@@ -28,8 +28,12 @@ func ClientConf(i store.Instance, cl store.Client) (string, error) {
 	if cl.Address6 != "" {
 		b.WriteString("Address = " + cl.Address6 + "/64\n")
 	}
-	if cl.ClientDNS != "" {
-		b.WriteString("DNS = " + cl.ClientDNS + "\n")
+	dns := cl.ClientDNS
+	if dns == "" {
+		dns = i.DNS
+	}
+	if dns != "" {
+		b.WriteString("DNS = " + dns + "\n")
 	}
 	if cl.ClientMTU != "" {
 		b.WriteString("MTU = " + cl.ClientMTU + "\n")

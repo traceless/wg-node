@@ -6,30 +6,89 @@ function statusBadge(inst, t) {
 		: badge(t('已停用', 'Disabled'), 'secondary');
 }
 
+function roleBadge(inst, t) {
+	return badge(inst.role === 'client' ? t('客户端', 'Client') : t('服务端', 'Server'), 'blue');
+}
+
+function connBadge(inst, t) {
+	if (!inst.enabled)
+		return badge(t('已停用', 'Disabled'), 'secondary');
+	if (!inst.running)
+		return badge(t('未运行', 'Stopped'), 'secondary');
+	if (inst.last_handshake_sec === undefined || inst.last_handshake_sec < 0)
+		return badge(t('未连接', 'No handshake'), 'yellow');
+	if (inst.last_handshake_sec < 180)
+		return badge(t('已连接', 'Connected'), 'green');
+	return badge(t('握手过期', 'Stale'), 'yellow');
+}
+
+function lanBadges(inst, t) {
+	const out = [];
+	if (inst.allow_upstream)
+		out.push(badge(t('上级可访问内网', 'Upstream → LAN'), 'green'));
+	if (inst.lan_via_tunnel)
+		out.push(badge(t('LAN 经隧道', 'LAN → tunnel'), 'blue'));
+	return out.length ? el('div', { class: 'd-flex flex-wrap gap-1' }, out) : '—';
+}
+
 function instanceCard(ctx, inst) {
-	const { t, go } = ctx;
-	return card({
-		title: el('div', { class: 'd-flex align-items-center gap-2' }, [
-			el('span', { class: 'wgn-brand' }, [inst.name]),
-			badge(inst.role, 'blue'),
-			statusBadge(inst, t),
-		]),
-		body: el('dl', { class: 'wgn-kv mt-2' }, [
+	const { t, go, api, render, toast } = ctx;
+	const isClient = inst.role === 'client';
+	const toggleBtn = el('button', {
+		class: 'btn btn-sm ' + (inst.enabled ? 'btn-outline-danger' : 'btn-outline-success'),
+		onclick: async () => {
+			toggleBtn.disabled = true;
+			try {
+				await api.post('/instances/' + inst.name + '/toggle', { enabled: !inst.enabled });
+				render();
+			} catch (e) {
+				toast(e.message || String(e), 'danger');
+				toggleBtn.disabled = false;
+			}
+		},
+	}, [inst.enabled ? t('停用', 'Disable') : t('启用', 'Enable')]);
+	const body = isClient
+		? el('dl', { class: 'wgn-kv mt-2' }, [
+			el('dt', {}, [t('隧道地址', 'Address')]),
+			el('dd', { class: 'wgn-mono' }, [inst.address4 || '—']),
+			el('dt', {}, [t('上级 Endpoint', 'Upstream')]),
+			el('dd', { class: 'wgn-mono' }, [(inst.peer && inst.peer.endpoint) || '—']),
+			el('dt', {}, [t('路由模式', 'Route mode')]),
+			el('dd', {}, [inst.peer && inst.peer.route_mode === 'default' ? t('全局接管', 'All traffic') : t('按 AllowedIPs 分流', 'Split by AllowedIPs')]),
+			el('dt', {}, [t('内网互访', 'LAN access')]),
+			el('dd', {}, [lanBadges(inst, t)]),
+			el('dt', {}, [t('公钥', 'Public key')]),
+			el('dd', { class: 'wgn-mono' }, [(inst.public_key || '').slice(0, 20) + '…']),
+		])
+		: el('dl', { class: 'wgn-kv mt-2' }, [
 			el('dt', {}, [t('隧道地址', 'Address')]),
 			el('dd', { class: 'wgn-mono' }, [inst.address4 || '—']),
 			el('dt', {}, [t('监听端口', 'Listen port')]),
 			el('dd', { class: 'wgn-mono' }, [String(inst.listen_port || '—')]),
-			el('dt', {}, [t('客户端', 'Clients')]),
+			el('dt', {}, [t('设备端数', 'Devices')]),
 			el('dd', {}, [String(inst.client_count || 0)]),
 			el('dt', {}, [t('公网地址', 'Endpoint')]),
 			el('dd', { class: 'wgn-mono' }, [inst.endpoint || '—']),
 			el('dt', {}, [t('公钥', 'Public key')]),
 			el('dd', { class: 'wgn-mono' }, [(inst.public_key || '').slice(0, 20) + '…']),
+		]);
+	return card({
+		title: el('div', { class: 'd-flex align-items-center gap-2' }, [
+			el('span', { class: 'wgn-brand' }, [inst.name]),
+			roleBadge(inst, t),
+			isClient ? connBadge(inst, t) : statusBadge(inst, t),
 		]),
-		footer: [
-			el('button', { class: 'btn btn-sm btn-outline-secondary me-2', onclick: () => go('#/clients/' + inst.name) }, [t('客户端', 'Clients')]),
-			el('button', { class: 'btn btn-sm btn-outline-secondary', onclick: () => go('#/settings/' + inst.name) }, [t('设置', 'Settings')]),
-		],
+		body,
+		footer: isClient
+			? [
+				el('button', { class: 'btn btn-sm btn-outline-secondary me-2', onclick: () => go('#/settings/' + inst.name) }, [t('设置', 'Settings')]),
+				toggleBtn,
+			]
+			: [
+				el('button', { class: 'btn btn-sm btn-outline-secondary me-2', onclick: () => go('#/clients/' + inst.name) }, [t('设备端', 'Devices')]),
+				el('button', { class: 'btn btn-sm btn-outline-secondary me-2', onclick: () => go('#/settings/' + inst.name) }, [t('设置', 'Settings')]),
+				toggleBtn,
+			],
 	});
 }
 
@@ -41,7 +100,8 @@ function importModal(ctx) {
 		placeholder: '[Interface]\nPrivateKey = ...\nAddress = 10.9.0.2/32\n\n[Peer]\nPublicKey = ...\nEndpoint = vpn.example.com:51820\nAllowedIPs = 0.0.0.0/0',
 	});
 	const name = el('input', { class: 'form-control wgn-mono', placeholder: t('留空自动命名（wgn0、wgn1…）', 'auto (wgn0, wgn1, ...)') });
-	const lan = el('input', { class: 'form-check-input', type: 'checkbox' });
+	const up = el('input', { class: 'form-check-input', type: 'checkbox' });
+	const via = el('input', { class: 'form-check-input', type: 'checkbox' });
 	const submit = el('button', { class: 'btn btn-primary' }, [t('导入', 'Import')]);
 	const m = modal({
 		title: t('导入客户端配置', 'Import client config'),
@@ -50,8 +110,12 @@ function importModal(ctx) {
 			field(t('配置内容', 'Config'), ta, t('粘贴服务端生成的 .conf 内容（或任意 WireGuard 客户端配置）', 'Paste a .conf generated by the server or any WireGuard client config')),
 			field(t('实例名', 'Name'), name),
 			el('label', { class: 'form-check form-switch' }, [
-				lan,
+				up,
 				el('span', { class: 'form-check-label' }, [t('允许上级访问本机内网', 'Allow upstream to reach this LAN')]),
+			]),
+			el('label', { class: 'form-check form-switch mt-2' }, [
+				via,
+				el('span', { class: 'form-check-label' }, [t('本机 LAN 经隧道出网', 'Route local LAN through tunnel')]),
 			]),
 		],
 		footer: [el('button', { class: 'btn btn-link', onclick: () => m.close() }, [t('取消', 'Cancel')]), submit],
@@ -62,7 +126,9 @@ function importModal(ctx) {
 			const inst = await api.post('/instances/import', {
 				config: ta.value,
 				name: name.value.trim(),
-				allow_lan: lan.checked,
+				allow_upstream: up.checked,
+				lan_via_tunnel: via.checked,
+				lan_snat: via.checked,
 			});
 			toast(t('已导入实例 ', 'Imported ') + inst.name, 'success');
 			m.close();
@@ -85,12 +151,14 @@ function newInstanceModal(ctx) {
 	const mtu = el('input', { class: 'form-control wgn-mono', placeholder: '1420' });
 
 	// 服务端字段
-	const endpoint = el('input', { class: 'form-control wgn-mono', placeholder: t('vpn.example.com 或公网 IP', 'vpn.example.com or public IP') });
+	const endpoint = el('input', { class: 'form-control wgn-mono', placeholder: t('留空使用本机网卡地址', 'Empty uses the local interface address') });
 	const port = el('input', { class: 'form-control wgn-mono', placeholder: t('留空自动分配', 'auto if empty') });
 	const cidr = el('input', { class: 'form-control wgn-mono', placeholder: '10.8.0.1/24' });
+	const dns = el('input', { class: 'form-control wgn-mono', value: '1.1.1.1' });
 	const nat = el('input', { class: 'form-check-input', type: 'checkbox' });
 	nat.checked = true;
 	const allow = el('input', { class: 'form-check-input', type: 'checkbox' });
+	allow.checked = true;
 	const isolate = el('input', { class: 'form-check-input', type: 'checkbox' });
 
 	// 客户端字段
@@ -101,7 +169,8 @@ function newInstanceModal(ctx) {
 	const cEp = el('input', { class: 'form-control wgn-mono', placeholder: 'vpn.example.com:51820' });
 	const cAllowed = el('input', { class: 'form-control wgn-mono', value: '0.0.0.0/0' });
 	const cKa = el('input', { class: 'form-control wgn-mono', value: '25' });
-	const cLan = el('input', { class: 'form-check-input', type: 'checkbox' });
+	const cUp = el('input', { class: 'form-check-input', type: 'checkbox' });
+	const cVia = el('input', { class: 'form-check-input', type: 'checkbox' });
 
 	const toggle = (input, label) => el('label', { class: 'form-check form-switch' }, [
 		input,
@@ -109,11 +178,12 @@ function newInstanceModal(ctx) {
 	]);
 
 	const serverBox = el('div', {}, [
-		field(t('公网地址', 'Endpoint'), endpoint, t('写入客户端配置，可稍后修改', 'Written into client configs')),
+		field(t('公网地址', 'Endpoint'), endpoint, t('写入客户端配置，留空取本机网卡地址', 'Written into client configs; empty uses local address')),
 		field(t('监听端口', 'Listen port'), port),
 		field(t('隧道地址', 'Tunnel address'), cidr),
+		field(t('设备端 DNS', 'Device DNS'), dns, t('写入设备端配置的默认 DNS', 'Default DNS written into device configs')),
 		toggle(nat, t('开启 NAT（客户端可经本机上网）', 'Enable NAT')),
-		toggle(allow, t('允许访问路由器', 'Allow access to router')),
+		toggle(allow, t('允许访问内网', 'Allow access to LAN')),
 		toggle(isolate, t('客户端互相隔离', 'Isolate clients')),
 	]);
 	const clientBox = el('div', { style: 'display:none' }, [
@@ -125,10 +195,14 @@ function newInstanceModal(ctx) {
 		field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('0.0.0.0/0 表示全部流量走隧道（自动配置策略路由）', '0.0.0.0/0 routes all traffic through the tunnel')),
 		field(t('保活间隔', 'Keepalive'), cKa, t('秒，0 表示关闭', 'seconds, 0 disables')),
 		el('label', { class: 'form-check form-switch' }, [
-			cLan,
+			cUp,
 			el('span', { class: 'form-check-label' }, [t('允许上级访问本机内网', 'Allow upstream to reach this LAN')]),
 		]),
-		el('div', { class: 'form-hint' }, [t('开启后还需在上级节点把本机内网网段（如 192.168.5.0/24）加入本客户端 peer 的 AllowedIPs，并在本机填写包含该网段的 AllowedIPs。', 'Also add this LAN subnet to this peer on the upstream server, and include it in AllowedIPs here.')]),
+		el('label', { class: 'form-check form-switch' }, [
+			cVia,
+			el('span', { class: 'form-check-label' }, [t('本机 LAN 经隧道出网（自动 SNAT）', 'Route local LAN through tunnel (auto SNAT)')]),
+		]),
+		el('div', { class: 'form-hint' }, [t('入方向需在上级节点把本机内网网段加入本 peer 的 AllowedIPs；出方向会自动检测本机 LAN 网段并做 SNAT。', 'Inbound requires adding this LAN subnet upstream; outbound auto-detects LAN subnets and applies SNAT.')]),
 	]);
 
 	role.addEventListener('change', () => {
@@ -161,7 +235,9 @@ function newInstanceModal(ctx) {
 				body.address4 = cAddr.value.trim();
 				if (cPriv.value.trim())
 					body.private_key = cPriv.value.trim();
-				body.allow_lan = cLan.checked;
+				body.allow_upstream = cUp.checked;
+				body.lan_via_tunnel = cVia.checked;
+				body.lan_snat = cVia.checked;
 				body.peer = {
 					public_key: cPub.value.trim(),
 					preshared_key: cPsk.value.trim(),
@@ -171,6 +247,7 @@ function newInstanceModal(ctx) {
 				};
 			} else {
 				body.endpoint = endpoint.value.trim();
+				body.dns = dns.value.trim();
 				body.nat = nat.checked;
 				body.allow_router = allow.checked;
 				body.isolate_clients = isolate.checked;
@@ -194,10 +271,16 @@ function newInstanceModal(ctx) {
 export default async function overviewView(ctx) {
 	const { api, t } = ctx;
 	const { instances = [] } = await api.get('/instances');
-	const head = el('div', { class: 'd-flex justify-content-between align-items-center mb-3' }, [
-		el('h2', { class: 'm-0' }, [t('实例', 'Instances')]),
-		el('button', { class: 'btn btn-outline-secondary', onclick: () => importModal(ctx) }, [t('导入配置', 'Import config')]),
-		el('button', { class: 'btn btn-primary', onclick: () => newInstanceModal(ctx) }, [t('新建实例', 'New instance')]),
+	const head = el('div', { class: 'page-header mb-3' }, [
+		el('div', { class: 'row align-items-center' }, [
+			el('div', { class: 'col' }, [el('h2', { class: 'page-title m-0' }, [t('实例', 'Instances')])]),
+			el('div', { class: 'col-auto' }, [
+				el('div', { class: 'btn-list' }, [
+					el('button', { class: 'btn btn-outline-secondary', onclick: () => importModal(ctx) }, [t('导入配置', 'Import config')]),
+					el('button', { class: 'btn btn-primary', onclick: () => newInstanceModal(ctx) }, [t('新建实例', 'New instance')]),
+				]),
+			]),
+		]),
 	]);
 	if (!instances.length) {
 		return el('div', {}, [head, card({ body: el('div', { class: 'wgn-empty' }, [t('还没有实例，点击右上角新建。', 'No instances yet.')]) })]);

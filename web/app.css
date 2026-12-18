@@ -16,6 +16,12 @@ body {
 	letter-spacing: .02em;
 }
 
+/* 收紧内容宽度，避免大屏下卡片被拉得过宽 */
+.wgn-container {
+	max-width: 1120px;
+	margin-inline: auto;
+}
+
 .wgn-grid {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));

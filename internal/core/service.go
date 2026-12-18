@@ -33,21 +33,24 @@ func New(st *store.Store) *Service { return &Service{st: st} }
 
 // InstanceInput 是新建实例的入参。
 type InstanceInput struct {
-	Name        string      `json:"name"`
-	Role        string      `json:"role"`
-	Address4    string      `json:"address4"`
-	Address6    string      `json:"address6"`
-	ListenPort  int         `json:"listen_port"`
-	MTU         int         `json:"mtu"`
-	DNS         string      `json:"dns"`
-	Endpoint    string      `json:"endpoint"`
-	NAT         bool        `json:"nat"`
-	AllowRouter bool        `json:"allow_router"`
-	Isolate     bool        `json:"isolate_clients"`
-	AllowLAN    bool        `json:"allow_lan"`
-	Enabled     *bool       `json:"enabled"`
-	Peer        *store.Peer `json:"peer"`
-	PrivateKey  string      `json:"private_key"`
+	Name          string      `json:"name"`
+	Role          string      `json:"role"`
+	Address4      string      `json:"address4"`
+	Address6      string      `json:"address6"`
+	ListenPort    int         `json:"listen_port"`
+	MTU           int         `json:"mtu"`
+	DNS           string      `json:"dns"`
+	Endpoint      string      `json:"endpoint"`
+	NAT           bool        `json:"nat"`
+	AllowRouter   *bool       `json:"allow_router"`
+	Isolate       bool        `json:"isolate_clients"`
+	AllowUpstream bool        `json:"allow_upstream"`
+	LANViaTunnel  bool        `json:"lan_via_tunnel"`
+	LANSnat       *bool       `json:"lan_snat"`
+	LANSubnets    []string    `json:"lan_subnets"`
+	Enabled       *bool       `json:"enabled"`
+	Peer          *store.Peer `json:"peer"`
+	PrivateKey    string      `json:"private_key"`
 }
 
 // ClientInput 是新增/编辑客户端的入参。
@@ -129,12 +132,14 @@ func (s *Service) maybeApplyDefaultRoute(i store.Instance) {
 }
 
 // ImportInstance 从标准客户端配置文本创建 role=client 的实例。
-func (s *Service) ImportInstance(conf, name string, allowLAN bool) (store.Instance, error) {
+// 其余选项（两个方向的内网访问开关、SNAT、LAN 网段）沿用入参。
+func (s *Service) ImportInstance(conf string, in InstanceInput) (store.Instance, error) {
 	parsed, err := ParseClientConf(conf)
 	if err != nil {
 		return store.Instance{}, err
 	}
-	if name == "" {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
 		used := map[string]bool{}
 		for _, i := range s.st.Snapshot().Instances {
 			used[i.Name] = true
@@ -142,28 +147,60 @@ func (s *Service) ImportInstance(conf, name string, allowLAN bool) (store.Instan
 		for n := 0; n < 100; n++ {
 			cand := fmt.Sprintf("wgn%d", n)
 			if !used[cand] {
-				name = cand
+				in.Name = cand
 				break
 			}
 		}
 	}
-	return s.CreateInstance(InstanceInput{
-		Name:       name,
-		Role:       "client",
-		Address4:   parsed.Address4,
-		Address6:   parsed.Address6,
-		DNS:        parsed.DNS,
-		MTU:        parsed.MTU,
-		PrivateKey: parsed.PrivateKey,
-		AllowLAN:   allowLAN,
-		Peer: &store.Peer{
-			PublicKey:    parsed.PublicKey,
-			PresharedKey: parsed.PresharedKey,
-			Endpoint:     parsed.Endpoint,
-			AllowedIPs:   parsed.AllowedIPs,
-			Keepalive:    parsed.Keepalive,
-		},
-	})
+	in.Role = "client"
+	in.Address4 = parsed.Address4
+	in.Address6 = parsed.Address6
+	in.DNS = parsed.DNS
+	in.MTU = parsed.MTU
+	in.PrivateKey = parsed.PrivateKey
+	in.Peer = &store.Peer{
+		PublicKey:    parsed.PublicKey,
+		PresharedKey: parsed.PresharedKey,
+		Endpoint:     parsed.Endpoint,
+		AllowedIPs:   parsed.AllowedIPs,
+		Keepalive:    parsed.Keepalive,
+	}
+	return s.CreateInstance(in)
+}
+
+// normalizeLANSubnets 过滤非法网段并去重排序，防止把 0.0.0.0/0 之类误写进 SNAT。
+func normalizeLANSubnets(in []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, raw := range in {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		_, n, err := net.ParseCIDR(raw)
+		if err != nil {
+			continue
+		}
+		v := n.String()
+		if seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// resolveLANSnat 未显式指定时，LAN 经隧道出网默认开启 SNAT。
+func resolveLANSnat(v *bool, lanViaTunnel bool) bool {
+	if !lanViaTunnel {
+		return false
+	}
+	if v == nil {
+		return true
+	}
+	return *v
 }
 
 func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
@@ -241,16 +278,23 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 			}
 			priv = generated
 		}
+		subs := normalizeLANSubnets(in.LANSubnets)
+		if len(subs) == 0 && in.LANViaTunnel {
+			subs = normalizeLANSubnets(wg.LANSubnets())
+		}
 		inst := store.Instance{
-			Name:       in.Name,
-			Role:       "client",
-			Enabled:    enabled,
-			PrivateKey: priv,
-			Address4:   in.Address4,
-			MTU:        mtu,
-			DNS:        in.DNS,
-			AllowLAN:   in.AllowLAN,
-			Peer:       &peer,
+			Name:          in.Name,
+			Role:          "client",
+			Enabled:       enabled,
+			PrivateKey:    priv,
+			Address4:      in.Address4,
+			MTU:           mtu,
+			DNS:           in.DNS,
+			AllowUpstream: in.AllowUpstream,
+			LANViaTunnel:  in.LANViaTunnel,
+			LANSnat:       resolveLANSnat(in.LANSnat, in.LANViaTunnel),
+			LANSubnets:    subs,
+			Peer:          &peer,
 		}
 		if err := s.st.Update(func(c *store.Config) error {
 			c.Instances = append(c.Instances, inst)
@@ -259,8 +303,11 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 			return store.Instance{}, err
 		}
 		if err := applyInstance(inst); err != nil {
+			s.syncFirewall()
 			return inst, err
 		}
+		// 客户端实例同样要写 fw4 zone/forwarding 与隧道出网 SNAT
+		s.syncFirewall()
 		go s.maybeApplyDefaultRoute(inst)
 		return inst, nil
 	}
@@ -268,6 +315,19 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 	priv, _, err := wg.GenerateKey()
 	if err != nil {
 		return store.Instance{}, err
+	}
+	// 服务端默认：允许客户端访问内网、客户端 DNS 1.1.1.1、公网地址取本机网卡地址
+	allowRouter := true
+	if in.AllowRouter != nil {
+		allowRouter = *in.AllowRouter
+	}
+	dns := in.DNS
+	if dns == "" {
+		dns = "1.1.1.1"
+	}
+	endpoint := in.Endpoint
+	if endpoint == "" {
+		endpoint = wg.PrimaryIPv4()
 	}
 	inst := store.Instance{
 		Name:           in.Name,
@@ -277,10 +337,10 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 		ListenPort:     port,
 		Address4:       addr,
 		MTU:            mtu,
-		DNS:            in.DNS,
-		Endpoint:       in.Endpoint,
+		DNS:            dns,
+		Endpoint:       endpoint,
 		NAT:            in.NAT,
-		AllowRouter:    in.AllowRouter,
+		AllowRouter:    allowRouter,
 		IsolateClients: in.Isolate,
 		Clients:        []store.Client{},
 	}
@@ -296,6 +356,37 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 	}
 	s.syncFirewall()
 	return inst, nil
+}
+
+// SetEnabled 启停实例：停用时撤销策略路由并移除设备，启用时重新下发。
+func (s *Service) SetEnabled(name string, enabled bool) (store.Instance, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var updated store.Instance
+	if err := s.st.Update(func(c *store.Config) error {
+		for idx := range c.Instances {
+			if c.Instances[idx].Name != name {
+				continue
+			}
+			c.Instances[idx].Enabled = enabled
+			updated = c.Instances[idx]
+			return nil
+		}
+		return ErrNotFound
+	}); err != nil {
+		return store.Instance{}, err
+	}
+	if enabled {
+		err := applyInstance(updated)
+		s.syncFirewall()
+		return updated, err
+	}
+	if mark, table := wg.PolicyIDs(name); true {
+		wg.ClearPolicyRouting(mark, table)
+	}
+	wg.RemoveDevice(name)
+	s.syncFirewall()
+	return updated, nil
 }
 
 // DeleteInstance 删除实例并从内核移除接口。
@@ -361,14 +452,24 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance,
 			}
 			i.Endpoint = in.Endpoint
 			i.NAT = in.NAT
-			i.AllowRouter = in.AllowRouter
+			if in.AllowRouter != nil {
+				i.AllowRouter = *in.AllowRouter
+			}
 			i.IsolateClients = in.Isolate
 			if in.Enabled != nil {
 				i.Enabled = *in.Enabled
 			}
-			// 客户端角色的上游参数允许整体更新
+			// 客户端角色：两个方向的内网访问开关互相独立
 			if i.Role == "client" {
-				i.AllowLAN = in.AllowLAN
+				i.AllowUpstream = in.AllowUpstream
+				i.LANViaTunnel = in.LANViaTunnel
+				i.LANSnat = resolveLANSnat(in.LANSnat, in.LANViaTunnel)
+				if len(in.LANSubnets) > 0 {
+					i.LANSubnets = normalizeLANSubnets(in.LANSubnets)
+				}
+				if i.LANViaTunnel && len(i.LANSubnets) == 0 {
+					i.LANSubnets = normalizeLANSubnets(wg.LANSubnets())
+				}
 			}
 			if i.Role == "client" && in.Peer != nil {
 				peer := *in.Peer
@@ -399,6 +500,10 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance,
 	}
 	err = applyInstance(updated)
 	s.syncFirewall()
+	// apply 会清掉默认接管的策略规则，改完配置后重新等握手，成功再接管
+	if err == nil && updated.Role == "client" && updated.Peer != nil && updated.Peer.RouteMode == "default" {
+		go s.maybeApplyDefaultRoute(updated)
+	}
 	return updated, err
 }
 
@@ -643,6 +748,9 @@ func (s *Service) ReconcileAll() []error {
 		}
 		if err := applyInstance(i); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", i.Name, err))
+		} else if i.Role == "client" && i.Peer != nil && i.Peer.RouteMode == "default" {
+			// 重新下发会清掉策略规则，交给后台等握手后再接管
+			go s.maybeApplyDefaultRoute(i)
 		}
 	}
 	if managed, err := wg.ListManaged(); err == nil {
@@ -767,6 +875,9 @@ func (s *Service) EnforceExpiry() (int, error) {
 				s.syncFirewall()
 				return changed, err
 			}
+			if i.Role == "client" && i.Peer != nil && i.Peer.RouteMode == "default" {
+				go s.maybeApplyDefaultRoute(i)
+			}
 		}
 	}
 	s.syncFirewall()
@@ -851,14 +962,11 @@ func applyInstance(i store.Instance) error {
 		return err
 	}
 	if i.Role == "client" && i.Peer != nil {
+		// 默认接管（0.0.0.0/0）绝不能在 apply 时直接生效：上游不可达时
+		// 整机流量会被灌进死隧道，设备立刻失联。策略路由只在握手确认成功后，
+		// 由 maybeApplyDefaultRoute / syncDefaultRoute 写入。
 		mark, table := wg.PolicyIDs(i.Name)
-		if i.Peer.RouteMode == "default" {
-			if err := wg.EnsurePolicyRouting(i.Name, mark, table); err != nil {
-				return err
-			}
-		} else {
-			wg.ClearPolicyRouting(mark, table)
-		}
+		wg.ClearPolicyRouting(mark, table)
 	}
 	return nil
 }
@@ -922,6 +1030,21 @@ func (s *Service) Status(instName string) (InstanceStatus, error) {
 	byKey := map[string]wg.PeerStatus{}
 	for _, p := range dev.Peers {
 		byKey[p.PublicKey] = p
+	}
+	// 客户端角色：把上级 peer 的运行态返回，供卡片显示连接状态
+	if inst.Role == "client" && inst.Peer != nil {
+		ps := PeerStatus{Name: "upstream", Address4: inst.Peer.Endpoint, PublicKey: inst.Peer.PublicKey}
+		if p, ok := byKey[inst.Peer.PublicKey]; ok {
+			ps.Endpoint = p.Endpoint
+			ps.Rx = p.ReceiveBytes
+			ps.Tx = p.TransmitBytes
+			ps.AllowedIPs = p.AllowedIPs
+			if !p.LastHandshake.IsZero() {
+				ps.Handshake = p.LastHandshake.Unix()
+				ps.Online = now.Sub(p.LastHandshake) < 180*time.Second
+			}
+		}
+		out.Peers = append(out.Peers, ps)
 	}
 	for _, cl := range inst.Clients {
 		ps := PeerStatus{ID: cl.ID, Name: cl.Name, Address4: cl.Address4, PublicKey: cl.PublicKey,

@@ -12,7 +12,8 @@ import (
 func (s *Server) static() http.Handler {
 	fileServer := http.FileServer(http.FS(webui.FS))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
+		// 前端资源随二进制发布，禁止浏览器缓存，避免升级后仍加载旧页面
+		w.Header().Set("Cache-Control", "no-store")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			writeErr(w, http.StatusNotFound, "not_found", "接口不存在")
 			return
