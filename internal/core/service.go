@@ -452,6 +452,21 @@ func (s *Service) ReconcileAll() []error {
 	known := map[string]bool{}
 	for _, i := range cfg.Instances {
 		known[i.Name] = true
+		if !i.Enabled {
+			// 只需确保设备不存在，不存在就什么都不做
+			if _, err := wg.Status(i.Name); err == nil {
+				if err := applyInstance(i); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", i.Name, err))
+				}
+			}
+			continue
+		}
+		// 关键：状态已经一致时不要再下发配置。
+		// 每次下发都会让内核重建 WireGuard 的 UDP socket，端口占用时重建失败，
+		// 设备会短暂失去收发能力（表现为隧道"偶尔断开"）。
+		if instanceHealthy(i) {
+			continue
+		}
 		if err := applyInstance(i); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", i.Name, err))
 		}
@@ -471,6 +486,41 @@ func (s *Service) ReconcileAll() []error {
 		errs = append(errs, err)
 	}
 	return errs
+}
+
+// instanceHealthy 判断内核状态是否已与配置一致，用于避免无意义的下发。
+func instanceHealthy(i store.Instance) bool {
+	st, err := wg.Status(i.Name)
+	if err != nil {
+		return false
+	}
+	if i.ListenPort > 0 && st.ListenPort != i.ListenPort {
+		return false
+	}
+	want := map[string]bool{}
+	for _, c := range i.Clients {
+		if !c.Disabled {
+			want[c.PublicKey] = true
+		}
+	}
+	if len(st.Peers) != len(want) {
+		return false
+	}
+	for _, p := range st.Peers {
+		if !want[p.PublicKey] {
+			return false
+		}
+	}
+	if i.Address4 != "" {
+		actual, err := wg.IPv4Addrs(i.Name)
+		if err != nil || !sameIPv4(actual, i.Address4) {
+			return false
+		}
+	}
+	if up, err := wg.LinkUp(i.Name); err == nil && !up {
+		return false
+	}
+	return true
 }
 
 // syncFirewall 重新生成并应用防火墙规则；nft 不可用时静默跳过。

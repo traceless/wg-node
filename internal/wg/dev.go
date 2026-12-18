@@ -114,7 +114,13 @@ func Configure(name, privateKey string, listenPort int, peers []PeerSpec) error 
 		}
 		cfg.PrivateKey = &k
 	}
-	if listenPort > 0 {
+	// 只有端口确实变化时才下发：设置 listen-port 会让内核重建 UDP socket，
+	// 端口被占用时重建失败，设备会短暂失去收发能力。
+	curPort := 0
+	if cur, err := c.Device(name); err == nil {
+		curPort = cur.ListenPort
+	}
+	if listenPort > 0 && listenPort != curPort {
 		port := listenPort
 		cfg.ListenPort = &port
 	}
