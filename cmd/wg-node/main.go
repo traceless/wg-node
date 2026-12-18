@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"github.com/traceless/wg-node/internal/api"
+	"github.com/traceless/wg-node/internal/auth"
 	"github.com/traceless/wg-node/internal/core"
 	"github.com/traceless/wg-node/internal/fw"
 	"github.com/traceless/wg-node/internal/store"
 )
 
-const version = "0.2.0-m2"
+const version = "0.3.0-m3"
 
 func main() {
 	cfgPath := flag.String("config", "/etc/wg-node/config.json", "配置文件路径")
@@ -37,6 +38,23 @@ func main() {
 	}
 	svc := core.New(st)
 	cfg := st.Snapshot()
+
+	// 首次启动生成随机管理口令，只在日志中打印一次。
+	if cfg.Server.Auth.PassHash == "" {
+		pw := auth.RandomPassword(10)
+		hash, herr := auth.Hash(pw)
+		if herr != nil {
+			log.Fatalf("生成口令失败: %v", herr)
+		}
+		if uerr := st.Update(func(c *store.Config) error {
+			c.Server.Auth.PassHash = hash
+			return nil
+		}); uerr != nil {
+			log.Fatalf("保存口令失败: %v", uerr)
+		}
+		log.Printf("首次启动：用户名 %s，初始口令 %s（请登录后在「系统」页修改）", cfg.Server.Auth.User, pw)
+		cfg = st.Snapshot()
+	}
 
 	if *once {
 		errs := svc.ReconcileAll()
@@ -67,7 +85,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.New(svc, cfg.Server.Token, version).Handler(),
+		Handler:           api.New(svc, st, cfg.Server.Token, version).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

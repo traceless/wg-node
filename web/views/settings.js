@@ -1,0 +1,120 @@
+import { card, field, modal, toast, el } from '../ui.js';
+
+function switchRow(input, label, hint) {
+	return el('div', { class: 'mb-3' }, [
+		el('label', { class: 'form-check form-switch' }, [
+			input,
+			el('span', { class: 'form-check-label' }, [label]),
+		]),
+		hint ? el('div', { class: 'form-hint' }, [hint]) : null,
+	]);
+}
+
+export default async function settingsView(ctx) {
+	const { api, t, name, render, go } = ctx;
+	if (!name) return el('div', { class: 'alert alert-warning' }, [t('缺少实例名', 'Missing instance name')]);
+	const inst = await api.get('/instances/' + name);
+	const locked = (inst.client_count || 0) > 0;
+
+	const enabled = el('input', { class: 'form-check-input', type: 'checkbox' });
+	enabled.checked = !!inst.enabled;
+	const port = el('input', { class: 'form-control wgn-mono', value: String(inst.listen_port || '') });
+	const addr4 = el('input', { class: 'form-control wgn-mono', value: inst.address4 || '' });
+	addr4.disabled = locked;
+	const addr6 = el('input', { class: 'form-control wgn-mono', value: inst.address6 || '', placeholder: 'fd00:8::1/64' });
+	addr6.disabled = locked;
+	const mtu = el('input', { class: 'form-control wgn-mono', value: String(inst.mtu || 1420) });
+	const dns = el('input', { class: 'form-control wgn-mono', value: inst.dns || '' });
+	const endpoint = el('input', { class: 'form-control wgn-mono', value: inst.endpoint || '' });
+	const nat = el('input', { class: 'form-check-input', type: 'checkbox' });
+	nat.checked = !!inst.nat;
+	const allow = el('input', { class: 'form-check-input', type: 'checkbox' });
+	allow.checked = !!inst.allow_router;
+	const isolate = el('input', { class: 'form-check-input', type: 'checkbox' });
+	isolate.checked = !!inst.isolate;
+
+	const saveBtn = el('button', { class: 'btn btn-primary' }, [t('保存', 'Save')]);
+	saveBtn.addEventListener('click', async () => {
+		saveBtn.disabled = true;
+		try {
+			const body = {
+				enabled: enabled.checked,
+				listen_port: Number(port.value.trim()) || 0,
+				mtu: Number(mtu.value.trim()) || 0,
+				dns: dns.value.trim(),
+				endpoint: endpoint.value.trim(),
+				nat: nat.checked,
+				allow_router: allow.checked,
+				isolate_clients: isolate.checked,
+			};
+			if (!locked) {
+				body.address4 = addr4.value.trim();
+				body.address6 = addr6.value.trim();
+			}
+			await api.put('/instances/' + name, body);
+			toast(t('已保存并应用', 'Saved and applied'), 'success');
+			render();
+		} catch (e) {
+			toast(e.message || String(e), 'danger');
+		} finally {
+			saveBtn.disabled = false;
+		}
+	});
+
+	function confirmDelete() {
+		const btn = el('button', { class: 'btn btn-danger' }, [t('确认删除', 'Delete')]);
+		const m = modal({
+			title: t('删除实例', 'Delete instance'),
+			body: el('p', {}, [t('将删除实例及其全部客户端、防火墙规则，不可恢复。', 'This removes the instance, all clients and firewall rules.')]),
+			footer: [el('button', { class: 'btn btn-link', onclick: () => m.close() }, [t('取消', 'Cancel')]), btn],
+		});
+		btn.addEventListener('click', async () => {
+			btn.disabled = true;
+			try {
+				await api.del('/instances/' + name);
+				m.close();
+				toast(t('实例已删除', 'Instance deleted'), 'success');
+				go('#/overview');
+			} catch (e) {
+				toast(e.message || String(e), 'danger');
+			} finally {
+				btn.disabled = false;
+			}
+		});
+	}
+
+	const basic = card({
+		title: t('服务器设置', 'Server settings') + ' · ' + name,
+		actions: el('button', { class: 'btn btn-sm btn-outline-secondary', onclick: () => go('#/overview') }, [t('返回', 'Back')]),
+		body: [
+			switchRow(enabled, t('启用实例', 'Enabled')),
+			el('div', { class: 'row' }, [
+				el('div', { class: 'col-md-6' }, [field(t('监听端口', 'Listen port'), port)]),
+				el('div', { class: 'col-md-6' }, [field('MTU', mtu, t('默认 1420', 'Default 1420'))]),
+			]),
+			el('div', { class: 'row' }, [
+				el('div', { class: 'col-md-6' }, [field(t('隧道 IPv4', 'Tunnel IPv4'), addr4, locked ? t('已有客户端时不可修改', 'Locked while clients exist') : '')]),
+				el('div', { class: 'col-md-6' }, [field(t('隧道 IPv6', 'Tunnel IPv6'), addr6, t('可选，例如 fd00:8::1/64', 'Optional, e.g. fd00:8::1/64'))]),
+			]),
+			el('div', { class: 'row' }, [
+				el('div', { class: 'col-md-6' }, [field(t('客户端 DNS', 'Client DNS'), dns)]),
+				el('div', { class: 'col-md-6' }, [field(t('公网地址', 'Endpoint'), endpoint, t('写入客户端配置，支持域名', 'Written into client configs'))]),
+			]),
+			switchRow(nat, t('开启 NAT', 'Enable NAT'), t('对隧道网段做 masquerade，仅作用于出非本接口的流量', 'Masquerade tunnel subnet towards non-tunnel interfaces')),
+			switchRow(allow, t('允许访问路由器', 'Allow access to router'), t('关闭时客户端只能访问隧道内地址', 'When off, clients cannot reach router services')),
+			switchRow(isolate, t('客户端互相隔离', 'Isolate clients'), t('阻断同实例客户端之间的转发', 'Drop client-to-client forwarding')),
+			saveBtn,
+		],
+	});
+
+	const danger = card({
+		class: 'mt-3',
+		title: t('删除实例', 'Delete instance'),
+		body: [
+			el('p', { class: 'text-secondary' }, [t('删除后接口与全部客户端一并消失。', 'Removes the interface and every client.')]),
+			el('button', { class: 'btn btn-outline-danger', onclick: confirmDelete }, [t('删除实例', 'Delete instance')]),
+		],
+	});
+
+	return el('div', {}, [basic, danger]);
+}

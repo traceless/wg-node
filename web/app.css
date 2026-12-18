@@ -1,0 +1,96 @@
+:root {
+	--wgn-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+body {
+	min-height: 100vh;
+}
+
+.page-body {
+	padding-top: 1.25rem;
+	padding-bottom: 2.5rem;
+}
+
+.wgn-brand {
+	font-weight: 700;
+	letter-spacing: .02em;
+}
+
+.wgn-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+	gap: 1rem;
+}
+
+.wgn-kv {
+	display: grid;
+	grid-template-columns: 7.5rem 1fr;
+	gap: .35rem 1rem;
+	font-size: .875rem;
+}
+
+.wgn-kv dt {
+	color: var(--tblr-secondary-color);
+	font-weight: 400;
+	margin: 0;
+}
+
+.wgn-kv dd {
+	margin: 0;
+	word-break: break-all;
+}
+
+.wgn-mono {
+	font-family: var(--wgn-mono);
+	font-size: .8125rem;
+}
+
+.wgn-conf {
+	width: 100%;
+	min-height: 15rem;
+	font-family: var(--wgn-mono);
+	font-size: .78rem;
+	line-height: 1.5;
+	resize: vertical;
+}
+
+.wgn-qr {
+	display: flex;
+	justify-content: center;
+	padding: .75rem;
+	background: #fff;
+	border-radius: .5rem;
+}
+
+.wgn-qr svg {
+	width: 220px;
+	height: 220px;
+}
+
+.wgn-login {
+	min-height: 100vh;
+	display: grid;
+	place-items: center;
+	padding: 1.5rem;
+}
+
+.wgn-login .card {
+	width: 100%;
+	max-width: 24rem;
+}
+
+.wgn-empty {
+	padding: 2rem;
+	text-align: center;
+	color: var(--tblr-secondary-color);
+}
+
+.wgn-nav .nav-link {
+	cursor: pointer;
+}
+
+@media (max-width: 575.98px) {
+	.wgn-kv {
+		grid-template-columns: 6rem 1fr;
+	}
+}

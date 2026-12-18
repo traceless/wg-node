@@ -2,7 +2,6 @@
 package api
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,35 +17,37 @@ import (
 // Server 是 HTTP 层。
 type Server struct {
 	svc     *core.Service
+	st      *store.Store
+	sess    *sessionStore
 	token   string
 	version string
 }
 
 // New 构造 HTTP 层。
-func New(svc *core.Service, token, version string) *Server {
-	return &Server{svc: svc, token: token, version: version}
+func New(svc *core.Service, st *store.Store, token, version string) *Server {
+	return &Server{svc: svc, st: st, sess: newSessions(), token: token, version: version}
 }
 
-// Handler 返回带鉴权与日志的根处理器。
+// Handler 返回根处理器：登录相关接口免鉴权，其余走会话或令牌。
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/", s.route)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeErr(w, http.StatusNotFound, "not_found", "接口不存在")
-	})
-	return s.auth(mux)
+	mux.HandleFunc("/api/v1/login", s.login)
+	mux.HandleFunc("/api/v1/logout", s.logout)
+	mux.HandleFunc("/api/v1/session", s.session)
+	mux.HandleFunc("/api/v1/password", s.requireAuth(s.changePassword))
+	mux.HandleFunc("/api/v1/", s.requireAuth(s.route))
+	mux.Handle("/", s.static())
+	return mux
 }
 
-func (s *Server) auth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := r.Header.Get("Authorization")
-		token := strings.TrimPrefix(h, "Bearer ")
-		if len(token) != len(s.token) || subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) != 1 {
-			writeErr(w, http.StatusUnauthorized, "unauthorized", "缺少或错误的访问令牌")
+func (s *Server) requireAuth(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.authorized(r) {
+			writeErr(w, http.StatusUnauthorized, "unauthorized", "未登录或会话已过期")
 			return
 		}
-		next.ServeHTTP(w, r)
-	})
+		h(w, r)
+	}
 }
 
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {

@@ -35,6 +35,7 @@ type InstanceInput struct {
 	Name        string `json:"name"`
 	Role        string `json:"role"`
 	Address4    string `json:"address4"`
+	Address6    string `json:"address6"`
 	ListenPort  int    `json:"listen_port"`
 	MTU         int    `json:"mtu"`
 	DNS         string `json:"dns"`
@@ -171,6 +172,12 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance,
 					return errors.New("已有客户端时不能修改隧道网段")
 				}
 				i.Address4 = in.Address4
+			}
+			if in.Address6 != "" && in.Address6 != i.Address6 {
+				if len(i.Clients) > 0 {
+					return errors.New("已有客户端时不能修改隧道网段")
+				}
+				i.Address6 = in.Address6
 			}
 			if in.ListenPort > 0 {
 				i.ListenPort = in.ListenPort
