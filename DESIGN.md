@@ -332,7 +332,7 @@ make package/luci-app-wg-node/compile V=s
 
 | 区域 | 能力 |
 |---|---|
-| 服务状态 | 运行状态（`init running`）、开机自启（`/etc/rc.d/S95wg-node`）、启动/停止/重启/启用/禁用按钮，10 秒轮询 |
+| 服务状态 | 运行状态（`init running`）、开机自启（`/etc/rc.d/S95wg-node`）、启动/停止/重启、启用/禁用（仅控制开机自启，禁用不会停止当前服务），10 秒轮询 |
 | 监听设置 | UCI `wg-node.main.listen`（地址 + 端口，默认 `0.0.0.0:7099`），保存后 `uci commit` 并重启服务 |
 | 打开管理面板 | 生成 `http://<当前主机>:<端口>/#token=<访问令牌>`，支持一键打开与复制 |
 | 实例概览 | 解析 `/etc/wg-node/config.json`，展示名称/角色/启用/端口/客户端数，并用 `/sys/class/net/<name>` 判断接口是否已创建 |

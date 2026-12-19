@@ -24,14 +24,20 @@ const callNetworkDevices = rpc.declare({
 	expect: { '': {} }
 });
 
-const BADGE_CLASS = {
-	green: 'label label-success',
-	red: 'label label-danger',
-	gray: 'label label-default'
-};
-
+// 与 luci-app-wgmanager 保持一致的展示风格：纯文本着色，不用 label 徽标。
 function badge(text, color) {
-	return E('span', { class: BADGE_CLASS[color] || BADGE_CLASS.gray }, [ text ]);
+	const colors = { green: '#2e7d32', red: '#c62828', gray: '#888', orange: '#b26a00' };
+	return E('span', { style: 'color:' + (colors[color] || colors.gray) }, [ text ]);
+}
+
+function row(title, field, desc) {
+	return E('div', { class: 'cbi-value' }, [
+		E('label', { class: 'cbi-value-title' }, [ title ]),
+		E('div', { class: 'cbi-value-field' }, [
+			field,
+			desc ? E('div', { class: 'cbi-value-description' }, [ desc ]) : ''
+		])
+	]);
 }
 
 // splitListen 把 "host:port" 拆成主机与端口，兼容 IPv6 方括号写法。
@@ -118,6 +124,7 @@ return view.extend({
 
 		const statusBadge = E('span', {}, [ badge(_('检测中'), 'gray') ]);
 		const autostartBadge = E('span', {}, [ badge(_('检测中'), 'gray') ]);
+		const listenNode = E('span', {}, [ joinListen(parts.host, parts.port) ]);
 
 		const refreshStatus = function() {
 			return Promise.all([
@@ -148,7 +155,8 @@ return view.extend({
 
 		const btn = function(text, name, style) {
 			const b = E('button', {
-				class: 'cbi-button cbi-button-' + (style || 'apply'),
+				class: 'btn cbi-button cbi-button-' + (style || 'apply'),
+				style: 'margin-right:6px',
 				click: ui.createHandlerFn(self, function() {
 					return action(name, text);
 				})
@@ -156,27 +164,17 @@ return view.extend({
 			return b;
 		};
 
-		// ---- 服务状态 ----
-		const statusSection = E('fieldset', { class: 'cbi-section' }, [
-			E('legend', {}, [ _('服务状态') ]),
-			E('div', { class: 'cbi-value' }, [
-				E('label', { class: 'cbi-value-title' }, [ _('运行状态') ]),
-				E('div', { class: 'cbi-value-field' }, [ statusBadge ])
-			]),
-			E('div', { class: 'cbi-value' }, [
-				E('label', { class: 'cbi-value-title' }, [ _('开机自启') ]),
-				E('div', { class: 'cbi-value-field' }, [ autostartBadge ])
-			]),
-			E('div', { class: 'cbi-value' }, [
-				E('label', { class: 'cbi-value-title' }, [ _('操作') ]),
-				E('div', { class: 'cbi-value-field' }, [
-					btn(_('启动'), 'start'), ' ',
-					btn(_('停止'), 'stop', 'reset'), ' ',
-					btn(_('重启'), 'restart'), ' ',
-					btn(_('启用自启'), 'enable'), ' ',
-					btn(_('禁用自启'), 'disable', 'reset')
-				])
-			])
+		// ---- 服务控制 ----
+		const statusSection = E('div', { class: 'cbi-map' }, [
+			row(_('服务操作'), E('div', {}, [
+				btn(_('启动'), 'start'),
+				btn(_('停止'), 'stop', 'reset'),
+				btn(_('重启'), 'restart')
+			])),
+			row(_('开机自启'), E('div', {}, [
+				btn(_('启用'), 'enable'),
+				btn(_('禁用'), 'disable', 'reset')
+			]), _('禁用后开机不会自动启动 wg-node，但不影响当前运行状态。'))
 		]);
 
 		// ---- 监听地址与端口 ----
@@ -223,24 +221,18 @@ return view.extend({
 				if (!execOk(res))
 					throw new Error(execErr(res));
 				notify(_('监听地址已保存为 %s，服务已重启').format(value), 'success');
+				listenNode.textContent = value;
 				return refreshStatus();
 			}).catch(function(e) {
 				notify(_('保存失败：') + (e.message || e), 'danger');
 			});
 		});
 
-		const listenSection = E('fieldset', { class: 'cbi-section' }, [
-			E('legend', {}, [ _('监听设置') ]),
-			E('div', { class: 'cbi-value' }, [
-				E('label', { class: 'cbi-value-title' }, [ _('监听地址') ]),
-				E('div', { class: 'cbi-value-field' }, [
-					hostInput, ' : ', portInput, ' ',
-					E('button', { class: 'cbi-button cbi-button-apply', click: saveListen }, [ _('保存并重启') ]),
-					E('div', { class: 'cbi-value-description' }, [
-						_('默认 0.0.0.0:7099。修改端口后请同步放行防火墙，并更新面板跳转地址。')
-					])
-				])
-			])
+		const listenSection = E('div', { class: 'cbi-map' }, [
+			row(_('监听地址'), E('div', {}, [
+				hostInput, ' : ', portInput, ' ',
+				E('button', { class: 'btn cbi-button cbi-button-apply', click: saveListen }, [ _('保存并重启') ])
+			]), _('默认 0.0.0.0:7099。修改端口后请同步放行防火墙，并更新面板跳转地址。'))
 		]);
 
 		// ---- 打开面板 ----
@@ -296,22 +288,12 @@ return view.extend({
 			return fail();
 		});
 
-		const panelSection = E('fieldset', { class: 'cbi-section' }, [
-			E('legend', {}, [ _('打开管理面板') ]),
-			E('div', { class: 'cbi-value' }, [
-				E('label', { class: 'cbi-value-title' }, [ _('免密跳转') ]),
-				E('div', { class: 'cbi-value-field' }, [
-					panelLink, ' ',
-					E('button', { class: 'cbi-button cbi-button-action', click: copyPanel }, [ _('复制链接') ]),
-					E('div', { class: 'cbi-value-description' }, [
-						_('链接携带访问令牌，通过地址片段传递（不会写入服务端日志），打开后自动登录。请勿外传。')
-					])
-				])
-			]),
-			E('div', { class: 'cbi-value' }, [
-				E('label', { class: 'cbi-value-title' }, [ _('链接') ]),
-				E('div', { class: 'cbi-value-field' }, [ panelUrlInput ])
-			])
+		const panelSection = E('div', { class: 'cbi-map' }, [
+			row(_('免密跳转'), E('div', {}, [
+				panelLink, ' ',
+				E('button', { class: 'btn cbi-button cbi-button-action', click: copyPanel }, [ _('复制链接') ])
+			]), _('链接携带访问令牌，通过地址片段传递（不会写入服务端日志），打开后自动登录。请勿外传。')),
+			row(_('链接'), panelUrlInput)
 		]);
 
 		// ---- 实例概览 ----
@@ -363,14 +345,13 @@ return view.extend({
 			});
 		};
 
-		const instanceSection = E('fieldset', { class: 'cbi-section' }, [
-			E('legend', {}, [ _('实例概览') ]),
+		const instanceSection = E('div', { class: 'cbi-map' }, [
 			instanceBox,
-			E('div', { class: 'cbi-section-actions' }, [
+			E('div', { class: 'cbi-page-actions' }, [
 				E('button', {
-					class: 'cbi-button cbi-button-neutral',
+					class: 'btn cbi-button',
 					click: ui.createHandlerFn(self, refreshInstances)
-				}, [ _('刷新') ])
+				}, [ _('刷新实例') ])
 			])
 		]);
 
@@ -397,12 +378,11 @@ return view.extend({
 			});
 		};
 
-		const depSection = E('fieldset', { class: 'cbi-section' }, [
-			E('legend', {}, [ _('依赖自检') ]),
+		const depSection = E('div', { class: 'cbi-map' }, [
 			depBox,
-			E('div', { class: 'cbi-section-actions' }, [
+			E('div', { class: 'cbi-page-actions' }, [
 				E('button', {
-					class: 'cbi-button cbi-button-neutral',
+					class: 'btn cbi-button',
 					click: ui.createHandlerFn(self, refreshDeps)
 				}, [ _('重新检测') ])
 			])
@@ -425,12 +405,11 @@ return view.extend({
 			});
 		};
 
-		const logSection = E('fieldset', { class: 'cbi-section' }, [
-			E('legend', {}, [ _('服务日志') ]),
+		const logSection = E('div', { class: 'cbi-map' }, [
 			logBox,
-			E('div', { class: 'cbi-section-actions' }, [
+			E('div', { class: 'cbi-page-actions' }, [
 				E('button', {
-					class: 'cbi-button cbi-button-neutral',
+					class: 'btn cbi-button',
 					click: ui.createHandlerFn(self, refreshLog)
 				}, [ _('刷新日志') ])
 			])
@@ -443,19 +422,29 @@ return view.extend({
 		updatePanel();
 
 		poll.add(function() {
+			if (document.hidden)
+				return Promise.resolve();
 			return refreshStatus();
 		}, 10);
 
-		return E('div', { class: 'cbi-map' }, [
+		return E('div', {}, [
 			E('h2', {}, [ 'wg-node' ]),
-			E('div', { class: 'cbi-map-descr' }, [
-				_('WireGuard 管理服务的运行控制、监听设置与免密跳转。更多实例与客户端操作请打开面板。')
+			E('p', { style: 'color:#666;margin-bottom:4px' }, [
+				_('当前状态：'), statusBadge,
+				' · ', _('开机自启：'), autostartBadge,
+				' · ', _('监听：'), listenNode
 			]),
+			E('h3', {}, [ _('服务控制') ]),
 			statusSection,
+			E('h3', {}, [ _('监听设置') ]),
 			listenSection,
+			E('h3', {}, [ _('打开面板') ]),
 			panelSection,
+			E('h3', {}, [ _('实例') ]),
 			instanceSection,
+			E('h3', {}, [ _('依赖自检') ]),
 			depSection,
+			E('h3', {}, [ _('服务日志') ]),
 			logSection
 		]);
 	}
