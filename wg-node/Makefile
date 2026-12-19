@@ -59,4 +59,28 @@ define Package/wg-node/install
 	$(INSTALL_DIR) $(1)/etc/wg-node
 endef
 
+# 开机链接常驻：是否启动由 /etc/config/wg-node 的 enabled 决定（镜像构建时写进 rootfs）。
+define Package/wg-node/postinst
+#!/bin/sh
+if [ -n "$${IPKG_INSTROOT}" ]; then
+	mkdir -p "$${IPKG_INSTROOT}/etc/rc.d"
+	ln -sf ../init.d/wg-node "$${IPKG_INSTROOT}/etc/rc.d/S95wg-node"
+	ln -sf ../init.d/wg-node "$${IPKG_INSTROOT}/etc/rc.d/K10wg-node"
+else
+	/etc/init.d/wg-node enable >/dev/null 2>&1 || true
+	/etc/init.d/wg-node restart >/dev/null 2>&1 || true
+fi
+exit 0
+endef
+
+define Package/wg-node/postrm
+#!/bin/sh
+if [ -n "$${IPKG_INSTROOT}" ]; then
+	rm -f "$${IPKG_INSTROOT}/etc/rc.d/S95wg-node" "$${IPKG_INSTROOT}/etc/rc.d/K10wg-node"
+else
+	/etc/init.d/wg-node disable >/dev/null 2>&1 || true
+fi
+exit 0
+endef
+
 $(eval $(call BuildPackage,wg-node))

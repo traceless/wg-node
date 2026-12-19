@@ -124,12 +124,16 @@ return view.extend({
 
 		const statusBadge = E('span', {}, [ badge(_('检测中'), 'gray') ]);
 		const listenNode = E('span', {}, [ joinListen(parts.host, parts.port) ]);
+		let enabledFlag = sec.enabled !== '0';
 
 		const refreshStatus = function() {
 			return fs.exec(INIT, [ 'running' ]).then(function(res) {
 				return execOk(res);
 			}).catch(function() { return false; }).then(function(running) {
-				statusBadge.replaceChildren(badge(running ? _('运行中') : _('已停止'), running ? 'green' : 'red'));
+				if (!enabledFlag)
+					statusBadge.replaceChildren(badge(_('已禁用'), 'gray'));
+				else
+					statusBadge.replaceChildren(badge(running ? _('运行中') : _('已停止'), running ? 'green' : 'red'));
 			});
 		};
 
@@ -137,8 +141,18 @@ return view.extend({
 			ui.addNotification(null, E('p', {}, [ msg ]), type || 'info');
 		};
 
-		// 把 UCI enabled 与 rc.d 符号一起切换，保证 init 与热插拔都遵守禁用状态。
-		const setEnabled = function(on) {
+		const execInit = function(cmd) {
+			return fs.exec(INIT, [ cmd ]).then(function(res) {
+				if (!execOk(res))
+					throw new Error(execErr(res));
+			});
+		};
+
+		// ---- 服务控制：S95 常驻，是否启动只看 UCI enabled ----
+		const enabledInput = E('input', { type: 'checkbox', checked: enabledFlag, style: 'margin-right: 6px' });
+
+		const applyEnabled = ui.createHandlerFn(self, function() {
+			const on = enabledInput.checked;
 			return uci.load('wg-node').then(function() {
 				const s = uci.sections('wg-node')[0];
 				const name = s ? s['.name'] : uci.add('wg-node', 'wg-node');
@@ -146,61 +160,45 @@ return view.extend({
 				return uci.save().then(function() {
 					return uci.commit('wg-node');
 				});
-			});
-		};
-
-		const execStep = function(step) {
-			return fs.exec(INIT, [ step ]).then(function(res) {
-				if (!execOk(res))
-					throw new Error(execErr(res));
-			});
-		};
-
-		// 启动 = enabled=1 + 开机自启 + 启动；
-		// 禁用 = enabled=0 + 取消自启 + 停止（后端停止时会删除 wgn 接口并撤销防火墙）。
-		const action = function(name, title) {
-			let p;
-			if (name === 'start') {
-				p = setEnabled(true)
-					.then(function() { return execStep('enable'); })
-					.then(function() { return execStep('start'); });
-			}
-			else if (name === 'disable') {
-				p = setEnabled(false)
-					.then(function() { return execStep('disable'); })
-					.then(function() { return execStep('stop'); });
-			}
-			else {
-				p = execStep(name);
-			}
-
-			return p.then(function() {
-				notify(title + _('成功'), 'success');
+			}).then(function() {
+				enabledFlag = on;
+				// 启用时 restart 拉起进程；禁用时 restart 的停止阶段会拆除接口与防火墙。
+				return execInit('restart');
+			}).then(function() {
+				notify(on ? _('服务已启用') : _('服务已禁用'), 'success');
 			}).catch(function(e) {
-				notify(title + _('失败：') + (e.message || e), 'danger');
+				notify(_('保存失败：') + (e.message || e), 'danger');
 			}).then(refreshStatus).then(function() {
 				return refreshLog();
 			});
-		};
+		});
 
-		const btn = function(text, name, style) {
-			const b = E('button', {
-				class: 'btn cbi-button cbi-button-' + (style || 'apply'),
-				style: 'margin-right:6px',
-				click: ui.createHandlerFn(self, function() {
-					return action(name, text);
-				})
-			}, [ text ]);
-			return b;
-		};
+		const restartBtn = E('button', {
+			class: 'btn cbi-button cbi-button-apply',
+			click: ui.createHandlerFn(self, function() {
+				return execInit('restart').then(function() {
+					notify(_('重启成功'), 'success');
+				}).catch(function(e) {
+					notify(_('重启失败：') + (e.message || e), 'danger');
+				}).then(refreshStatus).then(function() {
+					return refreshLog();
+				});
+			})
+		}, [ _('重启') ]);
 
 		// ---- 服务控制 ----
 		const statusSection = E('div', { class: 'cbi-map' }, [
-			row(_('服务操作'), E('div', {}, [
-				btn(_('启动'), 'start'),
-				btn(_('禁用'), 'disable', 'reset'),
-				btn(_('重启'), 'restart')
-			]), _('启动会同时设置开机自启；禁用会停止服务、删除 wgn 接口并撤销防火墙，开机也不会再启动。'))
+			row(_('启用服务'), E('label', {}, [
+				enabledInput,
+				_('开机启动 wg-node，保存后立即应用')
+			]), _('禁用会停止服务、删除 wgn 接口并撤销防火墙；启用会恢复开机启动并重建接口。')),
+			E('div', { class: 'cbi-page-actions' }, [
+				E('button', {
+					class: 'btn cbi-button cbi-button-apply',
+					click: applyEnabled
+				}, [ _('保存并应用') ]),
+				restartBtn
+			])
 		]);
 
 		// ---- 监听地址与端口 ----
