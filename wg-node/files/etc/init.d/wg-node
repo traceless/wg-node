@@ -36,5 +36,7 @@ start_service() {
 }
 
 service_triggers() {
-	procd_add_reload_trigger "network" "wg-node"
+	# 只跟随 network 变化重载；wg-node 自身的启停由 LuCI 保存后显式 restart，
+	# 避免 uci apply 与显式 restart 叠加导致两次重启。
+	procd_add_reload_trigger "network"
 }

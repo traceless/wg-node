@@ -158,7 +158,7 @@ return view.extend({
 				uci.set('wg-node', name, 'enabled', on ? '1' : '0');
 				uci.set('wg-node', name, 'listen', listen);
 				return uci.save().then(function() {
-					return uci.commit('wg-node');
+					return uci.apply();
 				});
 			}).then(function() {
 				enabledFlag = on;

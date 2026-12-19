@@ -334,7 +334,7 @@ make package/luci-app-wg-node/compile V=s
 |---|---|
 | 服务状态 | 顶部显示运行状态（`init running`，禁用时显示「已禁用」），10 秒轮询 |
 | 服务配置 | 「启动服务」勾选框、端口（固定监听 `0.0.0.0`，默认 `7099`）；「保存并应用」同时保存启用状态与端口并 `restart`，「重启」只重启服务；下方「免密跳转」按 10 分钟窗口生成临时令牌链接，支持一键打开与复制 |
-| 实例概览 | 解析 `/etc/wg-node/config.json`，展示名称/角色/启用/端口/客户端数，并用 `luci-rpc getNetworkDevices` 判断接口是否已创建 |
+| 实例概览 | 解析 `/etc/wg-node/config.json`，展示名称/角色/启用/端口/对端设备数，并用 `luci-rpc getNetworkDevices` 判断接口是否已创建 |
 | 依赖自检 | 顶部状态行下方显示 `nftables`、`WireGuard`、`fw4` 是否正常，随 10 秒轮询刷新 |
 | 服务日志 | 通过 ubus `log.read` 过滤 `wg-node` 关键字，固定高度滚动框，启停后自动刷新 |
 
