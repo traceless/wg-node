@@ -54,7 +54,8 @@ func desiredSections(cfg *store.Config) map[string]map[string]string {
 		}
 		out[sec] = z
 
-		// 监听端口需要单独的放行规则：zone 是按设备匹配的，UDP 握手包从 wan/lan 进来不会命中 zone
+		// 监听端口需要单独的放行规则：zone 是按设备匹配的，UDP 握手包从 wan/lan 进来不会命中 zone。
+		// 必须显式写 src="*"，否则 fw4 会把规则生成到 output 链，入站握手包仍被 input 默认策略丢弃。
 		if i.Role == "server" && i.ListenPort > 0 {
 			out[sec+"_port"] = map[string]string{
 				"type":      "rule",
@@ -62,6 +63,7 @@ func desiredSections(cfg *store.Config) map[string]map[string]string {
 				"proto":     "udp",
 				"dest_port": strconv.Itoa(i.ListenPort),
 				"target":    "ACCEPT",
+				"src":       "*",
 			}
 		}
 
