@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,8 @@ func (s *Service) Check() []Issue {
 		out = append(out, Issue{Level: "warning", Code: "firewall_unavailable", Scope: "system",
 			Detail: "未检测到 nft 命令，防火墙规则不会应用"})
 	}
+
+	out = append(out, checkSystem()...)
 
 	known := map[string]bool{}
 	for _, i := range cfg.Instances {
@@ -245,6 +248,86 @@ func (s *Service) ImportBackup(name string, b Backup) (store.Instance, error) {
 	}
 	s.syncFirewall()
 	return updated, nil
+}
+
+// checkSystem 检查系统级状态：默认路由与 lan 防火墙区域。
+// 这些不属于 wg-node 管理范围，但被改错时同样会导致断网，因此只告警、不自动修复。
+func checkSystem() []Issue {
+	var out []Issue
+	if devs, err := wg.DefaultRouteDevices(); err == nil {
+		if len(devs) == 0 {
+			out = append(out, Issue{Level: "warning", Code: "default_route_missing", Scope: "system",
+				Detail: "未找到 IPv4 默认路由，本机无法访问外部网络"})
+		}
+		for _, d := range devs {
+			if strings.HasPrefix(d, "wgn") {
+				out = append(out, Issue{Level: "warning", Code: "default_via_tunnel", Scope: "system",
+					Detail: "默认路由经由隧道接口 " + d + "，上游不可达时本机将断网"})
+			}
+		}
+	}
+	out = append(out, checkLANZone()...)
+	return out
+}
+
+// checkLANZone 检查 OpenWrt 的 lan 区域是否偏离常规配置。非 OpenWrt 环境直接跳过。
+func checkLANZone() []Issue {
+	if _, err := exec.LookPath("uci"); err != nil {
+		return nil
+	}
+	raw, err := exec.Command("uci", "-q", "show", "firewall").Output()
+	if err != nil {
+		return nil
+	}
+	secs := map[string]map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "firewall.") {
+			continue
+		}
+		body := strings.TrimPrefix(line, "firewall.")
+		eq := strings.Index(body, "=")
+		if eq < 0 {
+			continue
+		}
+		dot := strings.Index(body, ".")
+		if dot < 0 || dot > eq {
+			// 形如 firewall.lan=zone，记录段类型
+			sec := body[:eq]
+			if secs[sec] == nil {
+				secs[sec] = map[string]string{}
+			}
+			secs[sec][".type"] = strings.Trim(body[eq+1:], "'")
+			continue
+		}
+		sec, opt := body[:dot], body[dot+1:eq]
+		if secs[sec] == nil {
+			secs[sec] = map[string]string{}
+		}
+		secs[sec][opt] = strings.Trim(body[eq+1:], "'")
+	}
+
+	var out []Issue
+	found := false
+	for name, s := range secs {
+		if s["name"] != "lan" && !(name == "lan" && s[".type"] == "zone") {
+			continue
+		}
+		found = true
+		if s["masq"] == "1" {
+			out = append(out, Issue{Level: "warning", Code: "lan_masq_on", Scope: "system",
+				Detail: "lan 区域开启了 masq，出 LAN 的转发流量源地址会被改写，可能与隧道回程冲突"})
+		}
+		if f, ok := s["forward"]; ok && f != "ACCEPT" {
+			out = append(out, Issue{Level: "warning", Code: "lan_forward_disabled", Scope: "system",
+				Detail: "lan 区域 forward 为 " + f + "，局域网设备无法互访或上网"})
+		}
+	}
+	if !found {
+		out = append(out, Issue{Level: "warning", Code: "lan_zone_missing", Scope: "system",
+			Detail: "未找到名为 lan 的防火墙区域，局域网转发规则可能失效"})
+	}
+	return out
 }
 
 // ---------- 小工具 ----------

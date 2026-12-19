@@ -268,6 +268,35 @@ func SyncRoutes(name string, desired []string) error {
 	return nil
 }
 
+// DefaultRouteDevices 返回 main 表中 IPv4 默认路由的出接口名。
+// 自检用：默认路由缺失，或默认路由指向隧道接口，都存在断网风险。
+func DefaultRouteDevices() ([]string, error) {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil, err
+	}
+	names := map[int]string{}
+	for _, l := range links {
+		names[l.Attrs().Index] = l.Attrs().Name
+	}
+	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Table: unix.RT_TABLE_MAIN}, netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, r := range routes {
+		if r.Dst != nil {
+			if ones, _ := r.Dst.Mask.Size(); ones != 0 {
+				continue
+			}
+		}
+		if name, ok := names[r.LinkIndex]; ok {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
 // SetUp 启用接口。
 func SetUp(name string) error {
 	link, err := netlink.LinkByName(name)
