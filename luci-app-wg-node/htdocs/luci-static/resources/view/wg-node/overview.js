@@ -74,17 +74,6 @@ function joinListen(host, port) {
 	return '%s:%s'.format(host || '0.0.0.0', port);
 }
 
-function validHost(host) {
-	host = (host || '').trim();
-	if (host === '')
-		return true;
-	if (/^(\d{1,3}\.){3}\d{1,3}$/.test(host))
-		return host.split('.').every(function(p) { return +p >= 0 && +p <= 255; });
-	if (/^[0-9a-fA-F:]+$/.test(host))
-		return host.indexOf(':') >= 0;
-	return false;
-}
-
 function validPort(port) {
 	const n = +port;
 	return /^\d+$/.test(String(port)) && n >= 1 && n <= 65535;
@@ -188,10 +177,7 @@ return view.extend({
 
 		// ---- 服务控制 ----
 		const statusSection = E('div', { class: 'cbi-map' }, [
-			row(_('启用服务'), E('label', {}, [
-				enabledInput,
-				_('开机启动 wg-node，保存后立即应用')
-			]), _('禁用会停止服务、删除 wgn 接口并撤销防火墙；启用会恢复开机启动并重建接口。')),
+			row(_('启动服务'), enabledInput, _('禁用会停止服务、删除 wgn 接口并撤销防火墙；启用会恢复开机启动并重建接口。')),
 			E('div', { class: 'cbi-page-actions' }, [
 				E('button', {
 					class: 'btn cbi-button cbi-button-apply',
@@ -201,14 +187,7 @@ return view.extend({
 			])
 		]);
 
-		// ---- 监听地址与端口 ----
-		const hostInput = E('input', {
-			type: 'text',
-			class: 'cbi-input-text',
-			placeholder: '0.0.0.0',
-			value: parts.host,
-			style: 'width: 12em'
-		});
+		// ---- 监听端口（固定监听 0.0.0.0）----
 		const portInput = E('input', {
 			type: 'text',
 			class: 'cbi-input-text',
@@ -218,19 +197,14 @@ return view.extend({
 		});
 
 		const saveListen = ui.createHandlerFn(self, function() {
-			const host = hostInput.value.trim();
 			const port = portInput.value.trim();
 
-			if (!validHost(host)) {
-				notify(_('监听地址不合法：%s').format(host), 'danger');
-				return;
-			}
 			if (!validPort(port)) {
 				notify(_('端口不合法：%s（应为 1-65535）').format(port), 'danger');
 				return;
 			}
 
-			const value = joinListen(host, port);
+			const value = joinListen('0.0.0.0', port);
 
 			return uci.load('wg-node').then(function() {
 				const s = uci.sections('wg-node')[0];
@@ -254,10 +228,10 @@ return view.extend({
 		});
 
 		const listenSection = E('div', { class: 'cbi-map' }, [
-			row(_('监听地址'), E('div', {}, [
-				hostInput, ' : ', portInput, ' ',
+			row(_('端口'), E('div', {}, [
+				portInput, ' ',
 				E('button', { class: 'btn cbi-button cbi-button-apply', click: saveListen }, [ _('保存并重启') ])
-			]), _('默认 0.0.0.0:7099。LAN 内可直接访问；如需从 WAN 访问面板，需在防火墙中放行该端口。'))
+			]))
 		]);
 
 		// ---- 打开面板 ----
