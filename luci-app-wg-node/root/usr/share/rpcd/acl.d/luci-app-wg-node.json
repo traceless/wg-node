@@ -5,6 +5,7 @@
 			"uci": [ "wg-node" ],
 			"file": {
 				"/etc/init.d/wg-node": [ "list", "exec" ],
+				"/usr/bin/wg-node": [ "list", "exec" ],
 				"/etc/rc.d/S95wg-node": [ "list" ],
 				"/etc/wg-node/config.json": [ "read", "list" ],
 				"/sys/module/wireguard": [ "list" ],
@@ -22,7 +23,8 @@
 		"write": {
 			"uci": [ "wg-node" ],
 			"file": {
-				"/etc/init.d/wg-node": [ "list", "exec" ]
+				"/etc/init.d/wg-node": [ "list", "exec" ],
+				"/usr/bin/wg-node": [ "list", "exec" ]
 			},
 			"ubus": {
 				"file": [ "exec" ]

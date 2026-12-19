@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ func main() {
 	cfgPath := flag.String("config", "/etc/wg-node/config.json", "配置文件路径")
 	listen := flag.String("listen", "", "覆盖 Web 监听地址（默认取配置文件）")
 	once := flag.Bool("once", false, "只执行一次对账后退出")
+	loginToken := flag.Bool("login-token", false, "打印当前免密登录令牌后退出")
 	showVersion := flag.Bool("version", false, "打印版本后退出")
 	flag.Parse()
 
@@ -39,6 +41,12 @@ func main() {
 	st, err := store.Open(*cfgPath)
 	if err != nil {
 		log.Fatalf("加载配置失败: %v", err)
+	}
+
+	// 供 LuCI 等受信任前端生成免密跳转链接，令牌随 10 分钟窗口轮换。
+	if *loginToken {
+		fmt.Println(auth.LinkToken(st.Snapshot().Server.Token, time.Now()))
+		return
 	}
 	svc := core.New(st)
 	cfg := st.Snapshot()

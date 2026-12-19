@@ -333,7 +333,7 @@ make package/luci-app-wg-node/compile V=s
 | 区域 | 能力 |
 |---|---|
 | 服务状态 | 顶部显示运行状态（`init running`，禁用时显示「已禁用」），10 秒轮询 |
-| 服务配置 | 「启动服务」勾选框 + 「保存并应用」（写 UCI `enabled` 后 `restart`）与「重启」按钮；端口 `wg-node.main.listen`（固定监听 `0.0.0.0`，默认 `7099`），保存后 `uci commit` 并重启；下方生成 `http(s)://<当前主机>:<端口>/#token=<访问令牌>` 的免密跳转链接，支持一键打开与复制 |
+| 服务配置 | 「启动服务」勾选框、端口（固定监听 `0.0.0.0`，默认 `7099`）；「保存并应用」同时保存启用状态与端口并 `restart`，「重启」只重启服务；下方「免密跳转」按 10 分钟窗口生成临时令牌链接，支持一键打开与复制 |
 | 实例概览 | 解析 `/etc/wg-node/config.json`，展示名称/角色/启用/端口/客户端数，并用 `luci-rpc getNetworkDevices` 判断接口是否已创建 |
 | 依赖自检 | 顶部状态行下方显示 `nftables`、`WireGuard`、`fw4` 是否正常，随 10 秒轮询刷新 |
 | 服务日志 | 通过 ubus `log.read` 过滤 `wg-node` 关键字，固定高度滚动框，启停后自动刷新 |
@@ -349,17 +349,20 @@ rootfs），是否启动只由 `/etc/config/wg-node` 的 `enabled` 决定，init
 `restart` 的停止阶段会删除全部 wgn 接口、撤销 fw4 段与独立 nft 表，因此隧道立即
 关闭，重启后也不会被 iface 热插拔的 `-once` 重新拉起。
 
-#### 8.1.2 携带令牌免密跳转
+#### 8.1.2 携带临时令牌免密跳转
 
-面板支持 `#token=<server.token>` 片段自动登录：
+登录 LuCI 后，页面可生成带临时令牌的跳转链接，直接进入面板：
 
-1. LuCI 页面读取 `config.json` 中的 `server.token`，拼出带 fragment 的跳转链接；
-2. 面板启动时解析 `location.hash`，调用 `POST /api/v1/login/token`（恒定时间比较令牌），
-   成功后种下与口令登录相同的 `wgn_session` Cookie；
+1. 令牌由服务端按 10 分钟时间窗口派生：
+   `<窗口号>.<hex(HMAC-SHA256(server.token, "login:<窗口号>"))[:16]>`；
+   `wg-node -login-token` 打印当前令牌，LuCI 通过 `fs.exec` 获取，浏览器不接触 `server.token`；
+2. 面板启动时解析 `location.hash`，调用 `POST /api/v1/login/token` 校验（接受当前与上一窗口，
+   恒定时间比较），成功后种下与口令登录相同的 `wgn_session` Cookie；
 3. 立即用 `history.replaceState` 抹掉地址栏中的令牌，再进入正常渲染。
 
-令牌只经 URL fragment 传递，不会进入服务端访问日志；令牌本身仍等价于管理员凭据，
-页面已提示不要外传。日志与前端代码中均不打印令牌。
+令牌每 10 分钟轮换，链接最长约 20 分钟可用（窗口末尾生成时）。`login/token` 只接受这种
+临时令牌，静态 `server.token` 仅用于 Bearer API 调用。令牌只经 URL fragment 传递，不会
+进入服务端访问日志；日志与前端代码中均不打印令牌。
 
 
 ## 9. 安全
@@ -369,8 +372,8 @@ rootfs），是否启动只由 `/etc/config/wg-node` 的 `enabled` 决定，init
 - 可选 TLS：自签证书由工具生成（`/etc/wg-node/tls/`）。
 - 单管理员角色；写操作记审计日志。
 - 备份文件含私钥，导出时前端明确提示。
-- 访问令牌（`server.token`）等价于管理员凭据，仅用于脚本（Bearer）与 LuCI 免密跳转；
-  跳转走 URL fragment，服务端日志与前端代码都不打印令牌。
+- 访问令牌分两类：静态 `server.token` 等价于管理员凭据，仅用于 Bearer API；LuCI 免密跳转
+  使用按 10 分钟窗口派生的临时令牌。两者都只经请求头或 URL fragment 传递，不打印到日志。
 
 ## 10. 资源预算
 

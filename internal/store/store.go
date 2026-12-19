@@ -128,8 +128,14 @@ func Open(path string) (*Store, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("解析配置失败: %w", err)
 	}
-	normalize(&cfg)
+	generated := normalize(&cfg)
 	s.cfg = &cfg
+	// 补生成了访问令牌时立即落盘，避免多个进程各自生成不同令牌。
+	if generated {
+		if err := s.persist(&cfg); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -145,7 +151,8 @@ func defaultConfig() *Config {
 	}
 }
 
-func normalize(c *Config) {
+// normalize 补齐缺省字段，返回是否补生成了访问令牌。
+func normalize(c *Config) (tokenGenerated bool) {
 	if c.Version == 0 {
 		c.Version = SchemaVersion
 	}
@@ -154,6 +161,7 @@ func normalize(c *Config) {
 	}
 	if c.Server.Token == "" {
 		c.Server.Token = randomHex(24)
+		tokenGenerated = true
 	}
 	if c.Server.Auth.User == "" {
 		c.Server.Auth.User = "admin"
@@ -171,6 +179,7 @@ func normalize(c *Config) {
 			c.Instances[i].AllowLANLegacy = false
 		}
 	}
+	return
 }
 
 // Snapshot 返回配置的深拷贝，调用方可安全读取。

@@ -85,8 +85,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": cfg.Server.Auth.User})
 }
 
-// loginToken 用访问令牌换取浏览器会话，供 LuCI 页面携带 token 免密跳转。
-// 令牌只出现在 URL fragment 中，不会进入服务端访问日志。
+// loginToken 用临时登录令牌换取浏览器会话，供 LuCI 页面携带 token 免密跳转。
+// 令牌每 10 分钟轮换一次，只出现在 URL fragment 中，不会进入服务端访问日志。
 func (s *Server) loginToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "method", "方法不支持")
@@ -99,8 +99,8 @@ func (s *Server) loginToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
-	if !s.tokenValid(body.Token) {
-		writeErr(w, http.StatusUnauthorized, "bad_token", "访问令牌无效")
+	if !auth.VerifyLinkToken(s.token, body.Token, time.Now()) {
+		writeErr(w, http.StatusUnauthorized, "bad_token", "登录令牌无效或已过期")
 		return
 	}
 	s.issueSession(w)

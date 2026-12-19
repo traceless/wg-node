@@ -7,6 +7,7 @@
 'require ui';
 
 const INIT = '/etc/init.d/wg-node';
+const CLI = '/usr/bin/wg-node';
 const CONF = '/etc/wg-node/config.json';
 const DEFAULT_LISTEN = '0.0.0.0:7099';
 
@@ -166,7 +167,6 @@ return view.extend({
 			}).then(function() {
 				notify(on ? _('配置已保存，服务已启用') : _('配置已保存，服务已禁用'), 'success');
 				listenNode.textContent = listen;
-				updatePanel();
 			}).catch(function(e) {
 				notify(_('保存失败：') + (e.message || e), 'danger');
 			}).then(refreshStatus).then(function() {
@@ -210,65 +210,71 @@ return view.extend({
 			row(_('端口'), portInput)
 		]);
 
-		// ---- 打开面板 ----
-		const panelUrlInput = E('input', {
-			type: 'text',
-			class: 'cbi-input-text',
-			readonly: 'readonly',
-			style: 'width: 100%'
-		});
-		const panelLink = E('a', {
-			class: 'cbi-button cbi-button-apply',
-			target: '_blank',
-			rel: 'noopener'
-		}, [ _('打开面板') ]);
+		// ---- 免密跳转：令牌由服务端按 10 分钟窗口生成 ----
+		const loginToken = function() {
+			return fs.exec(CLI, [ '-config', CONF, '-login-token' ]).then(function(res) {
+				if (!execOk(res))
+					throw new Error(execErr(res));
+				const token = (res.stdout || '').trim();
+				if (!token)
+					throw new Error(_('未获取到登录令牌'));
+				return token;
+			});
+		};
 
-		const updatePanel = function() {
-			const token = (config.server && config.server.token) || '';
-			const port = portInput.value.trim() || parts.port;
-			let host = window.location.hostname || '127.0.0.1';
-			if (host.indexOf(':') >= 0)
-				host = '[%s]'.format(host);
+		const panelUrl = function() {
+			return loginToken().then(function(token) {
+				const port = portInput.value.trim() || parts.port;
+				let host = window.location.hostname || '127.0.0.1';
+				if (host.indexOf(':') >= 0)
+					host = '[%s]'.format(host);
+				const scheme = (config.server && config.server.tls && config.server.tls.enabled) ? 'https' : 'http';
+				return '%s://%s:%s/#token=%s'.format(scheme, host, port, encodeURIComponent(token));
+			});
+		};
 
-			if (!token) {
-				panelUrlInput.value = _('未读取到访问令牌，请确认服务已启动');
-				panelLink.removeAttribute('href');
-				return;
-			}
-
-			const scheme = (config.server && config.server.tls && config.server.tls.enabled) ? 'https' : 'http';
-			const url = '%s://%s:%s/#token=%s'.format(scheme, host, port, encodeURIComponent(token));
-			panelUrlInput.value = url;
-			panelLink.href = url;
+		const openPanel = function() {
+			return panelUrl().then(function(url) {
+				window.open(url, '_blank', 'noopener');
+			}).catch(function(e) {
+				notify(_('打开面板失败：') + (e.message || e), 'danger');
+			});
 		};
 
 		const copyPanel = ui.createHandlerFn(self, function() {
-			const text = panelUrlInput.value;
-			const done = function() { notify(_('跳转链接已复制，打开后自动登录'), 'success'); };
-			const fail = function() {
-				panelUrlInput.focus();
-				panelUrlInput.select();
-				notify(_('复制失败，请手动复制选中的链接'), 'warning');
+			const fallback = function(text) {
+				const ta = E('textarea', { style: 'position:fixed;opacity:0' });
+				ta.value = text;
+				document.body.appendChild(ta);
+				ta.select();
+				let ok = false;
+				try { ok = document.execCommand('copy'); } catch (e) { /* 忽略 */ }
+				document.body.removeChild(ta);
+				if (ok)
+					notify(_('跳转链接已复制，10 分钟内有效'), 'success');
+				else
+					notify(_('复制失败，请改用 HTTPS 访问 LuCI 后重试'), 'warning');
 			};
 
-			if (navigator.clipboard && window.isSecureContext)
-				return navigator.clipboard.writeText(text).then(done).catch(fail);
-
-			panelUrlInput.focus();
-			panelUrlInput.select();
-			try {
-				if (document.execCommand('copy'))
-					return done();
-			} catch (e) { /* 忽略 */ }
-			return fail();
+			return panelUrl().then(function(text) {
+				if (navigator.clipboard && window.isSecureContext)
+					return navigator.clipboard.writeText(text).then(function() {
+						notify(_('跳转链接已复制，10 分钟内有效'), 'success');
+					}).catch(function() { fallback(text); });
+				fallback(text);
+			}).catch(function(e) {
+				notify(_('复制失败：') + (e.message || e), 'warning');
+			});
 		});
 
 		const panelSection = E('div', { class: 'cbi-map' }, [
 			row(_('免密跳转'), E('div', {}, [
-				panelLink, ' ',
+				E('button', {
+					class: 'btn cbi-button cbi-button-apply',
+					click: ui.createHandlerFn(self, openPanel)
+				}, [ _('打开面板') ]), ' ',
 				E('button', { class: 'btn cbi-button cbi-button-action', click: copyPanel }, [ _('复制链接') ])
-			]), _('链接携带访问令牌，通过地址片段传递（不会写入服务端日志），打开后自动登录。请勿外传。')),
-			row(_('链接'), panelUrlInput),
+			]), _('令牌每 10 分钟轮换，链接经地址片段传递（不写入服务端日志），打开后自动登录。')),
 			E('div', { class: 'cbi-page-actions' }, [ applyBtn, restartBtn ])
 		]);
 
@@ -287,7 +293,6 @@ return view.extend({
 				const devs = r[1] || {};
 				config.instances = cfg.instances || [];
 				config.server = cfg.server || config.server;
-				updatePanel();
 
 				const list = config.instances;
 				if (!list.length) {
@@ -401,7 +406,6 @@ return view.extend({
 		refreshInstances();
 		refreshDeps();
 		refreshLog();
-		updatePanel();
 
 		poll.add(function() {
 			if (document.hidden)
