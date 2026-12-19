@@ -246,6 +246,7 @@ return view.extend({
 					throw new Error(execErr(res));
 				notify(_('监听地址已保存为 %s，服务已重启').format(value), 'success');
 				listenNode.textContent = value;
+				updatePanel();
 				return refreshStatus();
 			}).catch(function(e) {
 				notify(_('保存失败：') + (e.message || e), 'danger');
@@ -256,7 +257,7 @@ return view.extend({
 			row(_('监听地址'), E('div', {}, [
 				hostInput, ' : ', portInput, ' ',
 				E('button', { class: 'btn cbi-button cbi-button-apply', click: saveListen }, [ _('保存并重启') ])
-			]), _('默认 0.0.0.0:7099。修改端口后请同步放行防火墙，并更新面板跳转地址。'))
+			]), _('默认 0.0.0.0:7099。LAN 内可直接访问；如需从 WAN 访问面板，需在防火墙中放行该端口。'))
 		]);
 
 		// ---- 打开面板 ----
@@ -466,9 +467,8 @@ return view.extend({
 			E('p', { style: 'color: var(--text-color, var(--bs-secondary-color, #666)); margin-bottom: 4px' }, [
 				_('依赖：'), depLine
 			]),
-			E('h3', {}, [ _('服务控制') ]),
-			statusSection,
 			E('h3', {}, [ _('服务配置') ]),
+			statusSection,
 			listenSection,
 			panelSection,
 			E('h3', {}, [ _('实例') ]),
