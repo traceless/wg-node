@@ -299,11 +299,11 @@ table inet wg_node {
 
 ```sh
 # 1) 固件树的 feeds.conf.default 增加
-src-git wg-node https://github.com/traceless/wg-node.git;master
+src-git wgnode https://github.com/traceless/wg-node.git;master
 
 # 2) 拉取并安装到 package/feeds
 cd <buildroot>
-./scripts/feeds update wg-node
+./scripts/feeds update wgnode
 ./scripts/feeds install wg-node
 
 # 3) 编译成 apk/ipk（Go 源码取自 feeds/wg-node）
@@ -314,8 +314,8 @@ make package/wg-node/compile V=s
 /etc/init.d/wg-node start
 ```
 
-`openwrt/Makefile` 通过 `WG_SRC=$(TOPDIR)/feeds/wg-node` 读取源码，因此包**不能**
-单独拷贝到 `package/` 下编译；本地迭代时改完代码执行 `./scripts/feeds update -i wg-node`
+`openwrt/Makefile` 通过 `WG_SRC=$(TOPDIR)/feeds/wgnode` 读取源码，因此包**不能**
+单独拷贝到 `package/` 下编译；本地迭代时改完代码执行 `./scripts/feeds update -i wgnode`
 或重新 `feeds install` 即可。
 
 - 安装内容：`/usr/bin/wg-node`、`/etc/init.d/wg-node`（procd，`respawn 3600 5 5`）、`/etc/hotplug.d/iface/90-wg-node`、空目录 `/etc/wg-node/`

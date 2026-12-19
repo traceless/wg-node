@@ -12,8 +12,8 @@ PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
 # 包与 Go 源码同仓：直接从 feed 检出目录取源码，避免二次 clone 与 SHA 钉死。
-# 本包只能作为 feed（feeds/wg-node）使用，不能单独拷贝到 package/ 下。
-WG_SRC:=$(TOPDIR)/feeds/wg-node
+# 本包只能作为 feed（feeds/wgnode）使用，不能单独拷贝到 package/ 下。
+WG_SRC:=$(TOPDIR)/feeds/wgnode
 
 GO_PKG:=github.com/traceless/wg-node
 GO_PKG_BUILD_PKG:=./cmd/wg-node
