@@ -8,12 +8,19 @@ PROG=/usr/bin/wg-node
 CONF=/etc/wg-node/config.json
 
 start_service() {
-	local listen
+	local listen enabled
 
-	# 监听地址由 UCI 控制，便于在 LuCI 与命令行统一调整；
-	# 未配置或为空时退回 config.json 里的默认值。
+	# 监听地址与启用状态由 UCI 控制，便于在 LuCI 与命令行统一调整；
+	# 未配置时退回 config.json 里的默认监听。
 	config_load wg-node
 	config_get listen main listen "0.0.0.0:7099"
+	config_get_bool enabled main enabled 1
+
+	# 禁用状态：开机与手动 start 都不启动；已运行的实例由 stop 时的 Teardown 拆除。
+	if [ "$enabled" = "0" ]; then
+		logger -t wg-node "服务已禁用（/etc/config/wg-node enabled=0），跳过启动"
+		return 0
+	fi
 
 	mkdir -p /etc/wg-node
 	procd_open_instance

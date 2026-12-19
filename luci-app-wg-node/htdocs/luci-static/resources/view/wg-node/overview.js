@@ -137,23 +137,42 @@ return view.extend({
 			ui.addNotification(null, E('p', {}, [ msg ]), type || 'info');
 		};
 
-		// 启动 = 开机自启 + 启动；禁用 = 取消开机自启 + 停止；重启保持自启状态。
-		const action = function(name, title) {
-			let steps = [ name ];
-			if (name === 'start')
-				steps = [ 'enable', 'start' ];
-			else if (name === 'disable')
-				steps = [ 'disable', 'stop' ];
-
-			let p = Promise.resolve();
-			steps.forEach(function(step) {
-				p = p.then(function() {
-					return fs.exec(INIT, [ step ]).then(function(res) {
-						if (!execOk(res))
-							throw new Error(execErr(res));
-					});
+		// 把 UCI enabled 与 rc.d 符号一起切换，保证 init 与热插拔都遵守禁用状态。
+		const setEnabled = function(on) {
+			return uci.load('wg-node').then(function() {
+				const s = uci.sections('wg-node')[0];
+				const name = s ? s['.name'] : uci.add('wg-node', 'wg-node');
+				uci.set('wg-node', name, 'enabled', on ? '1' : '0');
+				return uci.save().then(function() {
+					return uci.commit('wg-node');
 				});
 			});
+		};
+
+		const execStep = function(step) {
+			return fs.exec(INIT, [ step ]).then(function(res) {
+				if (!execOk(res))
+					throw new Error(execErr(res));
+			});
+		};
+
+		// 启动 = enabled=1 + 开机自启 + 启动；
+		// 禁用 = enabled=0 + 取消自启 + 停止（后端停止时会删除 wgn 接口并撤销防火墙）。
+		const action = function(name, title) {
+			let p;
+			if (name === 'start') {
+				p = setEnabled(true)
+					.then(function() { return execStep('enable'); })
+					.then(function() { return execStep('start'); });
+			}
+			else if (name === 'disable') {
+				p = setEnabled(false)
+					.then(function() { return execStep('disable'); })
+					.then(function() { return execStep('stop'); });
+			}
+			else {
+				p = execStep(name);
+			}
 
 			return p.then(function() {
 				notify(title + _('成功'), 'success');
@@ -181,7 +200,7 @@ return view.extend({
 				btn(_('启动'), 'start'),
 				btn(_('禁用'), 'disable', 'reset'),
 				btn(_('重启'), 'restart')
-			]), _('启动会同时设置开机自启；禁用会停止服务并取消开机自启。'))
+			]), _('启动会同时设置开机自启；禁用会停止服务、删除 wgn 接口并撤销防火墙，开机也不会再启动。'))
 		]);
 
 		// ---- 监听地址与端口 ----

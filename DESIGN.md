@@ -332,7 +332,7 @@ make package/luci-app-wg-node/compile V=s
 
 | 区域 | 能力 |
 |---|---|
-| 服务状态 | 运行状态（`init running`）、启动/禁用/重启（启动 = 开启自启并启动；禁用 = 停止并取消自启；重启保持自启状态），10 秒轮询 |
+| 服务状态 | 运行状态（`init running`）、启动/禁用/重启（启动 = 开启自启并启动；禁用 = 停止进程、删除 wgn 接口与防火墙并取消自启；重启保持自启状态），10 秒轮询 |
 | 服务配置 | UCI `wg-node.main.listen`（地址 + 端口，默认 `0.0.0.0:7099`），保存后 `uci commit` 并重启服务；下方生成 `http(s)://<当前主机>:<端口>/#token=<访问令牌>` 的免密跳转链接，支持一键打开与复制 |
 | 实例概览 | 解析 `/etc/wg-node/config.json`，展示名称/角色/启用/端口/客户端数，并用 `luci-rpc getNetworkDevices` 判断接口是否已创建 |
 | 依赖自检 | 顶部状态行下方显示 `nftables`、`WireGuard`、`fw4` 是否正常，随 10 秒轮询刷新 |
@@ -341,6 +341,12 @@ make package/luci-app-wg-node/compile V=s
 监听地址在 init 脚本中通过 `config_load wg-node` 读取，以 `-listen` 参数覆盖
 `config.json` 里的 `server.listen`，因此 UCI 是 OpenWrt 上的唯一权威来源；直接改
 `config.json` 的 `server.listen` 仅在不使用 UCI 配置时生效。
+
+禁用语义（OpenWrt）：`/etc/config/wg-node` 的 `enabled` 同时被 init 脚本与
+`/etc/hotplug.d/iface/90-wg-node` 检查。点「禁用」会写 `enabled=0`、移除
+`/etc/rc.d/S95wg-node` 并停止进程；进程收到 SIGTERM 后删除全部 wgn 接口、撤销
+fw4 段与独立 nft 表，因此隧道立即关闭，重启后也不会被 iface 热插拔的 `-once`
+重新拉起。点「启动」则写 `enabled=1`、恢复自启并重新对账。
 
 #### 8.1.2 携带令牌免密跳转
 

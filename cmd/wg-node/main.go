@@ -104,6 +104,10 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
+	// 显式停止时拆除接口与防火墙规则，避免“服务已停但隧道仍在”。
+	for _, e := range svc.Teardown() {
+		log.Printf("停止清理: %v", e)
+	}
 	log.Printf("wg-node 已退出")
 }
 

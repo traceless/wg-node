@@ -4,5 +4,11 @@
 [ "$ACTION" = "ifup" ] || exit 0
 [ -x /usr/bin/wg-node ] || exit 0
 
+# 服务被禁用时不对账，避免热插拔把 wgn 接口和防火墙规则重新建起来。
+. /lib/functions.sh
+config_load wg-node
+config_get_bool enabled main enabled 1
+[ "$enabled" = "0" ] && exit 0
+
 /usr/bin/wg-node -config /etc/wg-node/config.json -once >/dev/null 2>&1 &
 exit 0

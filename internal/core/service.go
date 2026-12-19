@@ -437,6 +437,32 @@ func (s *Service) DeleteInstance(name string) (err error) {
 	return wg.RemoveDevice(name)
 }
 
+// Teardown 删除全部实例接口并撤销防火墙规则，用于显式停止服务。
+// 只清理运行态，不改配置：下次启动仍按 config.json 重建。
+func (s *Service) Teardown() (errs []error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cfg := s.st.Snapshot()
+	for _, i := range cfg.Instances {
+		_, table := wg.PolicyIDs(i.Name)
+		wg.ClearPolicyRouting(table)
+		if err := wg.RemoveDevice(i.Name); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", i.Name, err))
+		}
+	}
+
+	// 用空实例列表同步防火墙：删除 fw4 段并清空独立表。
+	empty := *cfg
+	empty.Instances = nil
+	s.fwMu.Lock()
+	defer s.fwMu.Unlock()
+	if err := fw.Apply(&empty); err != nil && !errors.Is(err, fw.ErrUnavailable) {
+		errs = append(errs, err)
+	}
+	return errs
+}
+
 // UpdateInstance 更新服务器设置并增量下发。
 func (s *Service) UpdateInstance(name string, in InstanceInput) (updated store.Instance, err error) {
 	s.mu.Lock()
