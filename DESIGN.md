@@ -294,7 +294,7 @@ table inet wg_node {
 
 ### 8.1 OpenWrt 打包与安装
 
-仓库根目录的 `openwrt/` 就是一个标准 feed 包目录（`openwrt/Makefile` + `files/`），
+仓库根目录的 `wg-node/` 就是一个标准 feed 包目录（`wg-node/Makefile` + `files/`），
 由 OpenWrt 的 golang 工具链在固件树内直接编译，不再预置二进制。
 
 ```sh
@@ -306,7 +306,7 @@ cd <buildroot>
 ./scripts/feeds update wgnode
 ./scripts/feeds install wg-node
 
-# 3) 编译成 apk/ipk（Go 源码取自 feeds/wg-node）
+# 3) 编译成 apk/ipk（Go 源码取自 feeds/wgnode）
 make package/wg-node/compile V=s
 
 # 4) 安装后启用
@@ -314,7 +314,7 @@ make package/wg-node/compile V=s
 /etc/init.d/wg-node start
 ```
 
-`openwrt/Makefile` 通过 `WG_SRC=$(TOPDIR)/feeds/wgnode` 读取源码，因此包**不能**
+`wg-node/Makefile` 通过 `WG_SRC=$(TOPDIR)/feeds/wgnode` 读取源码，因此包**不能**
 单独拷贝到 `package/` 下编译；本地迭代时改完代码执行 `./scripts/feeds update -i wgnode`
 或重新 `feeds install` 即可。
 

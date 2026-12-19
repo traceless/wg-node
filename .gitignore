@@ -1,4 +1,3 @@
-/wg-node
 /dist/
 *.test
 /config.json
