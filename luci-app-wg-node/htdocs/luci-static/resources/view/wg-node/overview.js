@@ -140,12 +140,10 @@ return view.extend({
 		};
 
 		const btn = function(text, name, style) {
-			let b = null;
-			b = E('button', {
+			const b = E('button', {
 				class: 'cbi-button cbi-button-' + (style || 'apply'),
 				click: ui.createHandlerFn(self, function() {
-					b.disabled = true;
-					return action(name, text).then(function() { b.disabled = false; });
+					return action(name, text);
 				})
 			}, [ text ]);
 			return b;
