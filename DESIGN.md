@@ -387,6 +387,7 @@ make package/luci-app-wg-node/compile V=s
 | M4 OpenWrt 适配 | 完成 | XR30 实测：apk 安装/升级、procd 守护、重启对账、自动避让已有 wg 实例、nft 规则生效 |
 | M5 运维能力 | 未开始 | |
 | M6 客户端模式 | 未开始 | schema 已预留 `role` / `peer` |
+| M7 LuCI 集成 | 完成 | `luci-app-wg-node`：服务开关/自启、监听设置、令牌免密跳转、实例概览、依赖自检、服务日志 |
 
 
 | 阶段 | 内容 | 验收 |
