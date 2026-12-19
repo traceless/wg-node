@@ -100,11 +100,15 @@ func checkInstance(i store.Instance) []Issue {
 			Detail: fmt.Sprintf("监听端口不一致：配置 %d，内核 %d", i.ListenPort, st.ListenPort), Fixable: true})
 	}
 
-	// peer 数量比对：启用的客户端数 vs 内核实际 peer 数
+	// peer 数量比对：客户端实例固定只有上游一个 peer，服务端才统计启用的设备端
 	want := 0
-	for _, cl := range i.Clients {
-		if !cl.Disabled {
-			want++
+	if i.Role == "client" && i.Peer != nil {
+		want = 1
+	} else {
+		for _, cl := range i.Clients {
+			if !cl.Disabled {
+				want++
+			}
 		}
 	}
 	if len(st.Peers) != want {
@@ -165,14 +169,31 @@ func (s *Service) ExportBackup(name string) (Backup, error) {
 }
 
 // ImportBackup 用备份覆盖指定实例的服务器设置与客户端。
-func (s *Service) ImportBackup(name string, b Backup) (store.Instance, error) {
+func (s *Service) ImportBackup(name string, b Backup) (updated store.Instance, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
 
 	if b.Version != 1 {
 		return store.Instance{}, fmt.Errorf("不支持的备份版本: %d", b.Version)
 	}
 	src := b.Instance
+	role := src.Role
+	if role == "" {
+		role = "server"
+	}
+	if role != "client" && role != "server" {
+		return store.Instance{}, fmt.Errorf("备份中的角色非法: %q", src.Role)
+	}
+	if role == "client" {
+		if src.Peer == nil || src.Peer.PublicKey == "" || src.Peer.Endpoint == "" {
+			return store.Instance{}, errors.New("备份缺少客户端上游配置（Peer）")
+		}
+	}
 	if src.Address4 == "" {
 		return store.Instance{}, errors.New("备份缺少隧道网段")
 	}
@@ -203,18 +224,22 @@ func (s *Service) ImportBackup(name string, b Backup) (store.Instance, error) {
 		}
 	}
 
-	var updated store.Instance
-	err := s.st.Update(func(c *store.Config) error {
+	err = s.st.Update(func(c *store.Config) error {
 		for idx := range c.Instances {
 			i := &c.Instances[idx]
 			if i.Name != name {
 				continue
 			}
+			// 不允许跨角色覆盖：恢复客户端备份到服务端实例（或反之）会把
+			// Peer 与设备端列表错配，直接拒绝比静默改写安全。
+			if i.Role != role {
+				return fmt.Errorf("备份角色 %s 与实例角色 %s 不一致", role, i.Role)
+			}
 			clients := make([]store.Client, len(src.Clients))
 			copy(clients, src.Clients)
 			*i = store.Instance{
 				Name:           name,
-				Role:           src.Role,
+				Role:           role,
 				Enabled:        src.Enabled,
 				PrivateKey:     src.PrivateKey,
 				ListenPort:     src.ListenPort,
@@ -226,10 +251,12 @@ func (s *Service) ImportBackup(name string, b Backup) (store.Instance, error) {
 				NAT:            src.NAT,
 				AllowRouter:    src.AllowRouter,
 				IsolateClients: src.IsolateClients,
+				AllowUpstream:  src.AllowUpstream,
+				LANViaTunnel:   src.LANViaTunnel,
+				LANSnat:        src.LANSnat,
+				LANSubnets:     append([]string(nil), src.LANSubnets...),
+				Peer:           src.Peer,
 				Clients:        clients,
-			}
-			if i.Role == "" {
-				i.Role = "server"
 			}
 			if i.MTU == 0 {
 				i.MTU = 1420
@@ -243,10 +270,8 @@ func (s *Service) ImportBackup(name string, b Backup) (store.Instance, error) {
 		return store.Instance{}, err
 	}
 	if err := applyInstance(updated); err != nil {
-		s.syncFirewall()
 		return updated, err
 	}
-	s.syncFirewall()
 	return updated, nil
 }
 

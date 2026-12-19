@@ -55,7 +55,7 @@ func main() {
 		}); uerr != nil {
 			log.Fatalf("保存口令失败: %v", uerr)
 		}
-		log.Printf("首次启动：用户名 %s，初始口令 %s（请登录后在「系统」页修改）", cfg.Server.Auth.User, defaultPassword)
+		log.Printf("首次启动：用户名 %s，初始口令为默认值（请登录后在「系统」页修改）", cfg.Server.Auth.User)
 		cfg = st.Snapshot()
 	}
 
@@ -82,7 +82,7 @@ func main() {
 	if *listen != "" {
 		addr = *listen
 	}
-	log.Printf("wg-node %s 启动，Web 监听 %s，令牌 %s", version, addr, cfg.Server.Token)
+	log.Printf("wg-node %s 启动，Web 监听 %s", version, addr)
 
 	go schedule(svc)
 

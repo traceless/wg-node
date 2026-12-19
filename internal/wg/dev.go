@@ -503,14 +503,39 @@ func CleanupOrphanPolicyTables(known map[int]bool) []int {
 			orphan[r.Table] = true
 		}
 	}
+	// 只有能确认由本工具占用的表才清理：若该表被其它优先级的规则引用，
+	// 说明同机有别的软件在用，整表删除会破坏对方的分流。
+	rules, err := netlink.RuleList(netlink.FAMILY_V4)
+	if err != nil {
+		return nil
+	}
+	foreign := map[int]bool{}
+	for _, r := range rules {
+		if orphan[r.Table] && !policyOwnsPriority(r.Table, r.Priority) {
+			foreign[r.Table] = true
+		}
+	}
 	var cleaned []int
 	for t := range orphan {
+		if foreign[t] {
+			continue
+		}
 		clearPolicyRules(t)
 		flushPolicyTable(t)
 		cleaned = append(cleaned, t)
 	}
 	sort.Ints(cleaned)
 	return cleaned
+}
+
+// policyOwnsPriority 判断优先级是否属于本工具为该表保留的规则槽位。
+func policyOwnsPriority(table, priority int) bool {
+	base := policyBase(table)
+	if priority >= base && priority < base+policySlots {
+		return true
+	}
+	old := policyLegacyBase(table)
+	return priority == old || priority == old+1
 }
 
 // PolicyIDs 由实例名推导 fwmark 与路由表号（稳定且不易冲突）。

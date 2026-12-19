@@ -22,8 +22,11 @@ var ErrNotFound = errors.New("对象不存在")
 
 // Service 是业务层入口。
 type Service struct {
-	st    *store.Store
+	st *store.Store
+	// mu 保护实例配置的读取-修改-下发；防火墙应用放在锁外，用 fwMu 单独串行化，
+	// 避免 fw4 reload 这类外部命令阻塞其它写操作。
 	mu    sync.Mutex
+	fwMu  sync.Mutex
 	fwOK  bool
 	fwErr error
 }
@@ -213,9 +216,14 @@ func resolveLANSnat(v *bool, lanViaTunnel bool) bool {
 	return *v
 }
 
-func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
+func (s *Service) CreateInstance(in InstanceInput) (inst store.Instance, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
 
 	if in.Role == "" {
 		in.Role = "server"
@@ -292,7 +300,7 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 		if len(subs) == 0 && in.LANViaTunnel {
 			subs = normalizeLANSubnets(wg.LANSubnets())
 		}
-		inst := store.Instance{
+		inst = store.Instance{
 			Name:          in.Name,
 			Role:          "client",
 			Enabled:       enabled,
@@ -313,11 +321,9 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 			return store.Instance{}, err
 		}
 		if err := applyInstance(inst); err != nil {
-			s.syncFirewall()
 			return inst, err
 		}
-		// 客户端实例同样要写 fw4 zone/forwarding 与隧道出网 SNAT
-		s.syncFirewall()
+		// 客户端实例同样要写 fw4 zone/forwarding 与隧道出网 SNAT（由 defer 统一应用）
 		go s.maybeApplyDefaultRoute(inst)
 		return inst, nil
 	}
@@ -339,7 +345,7 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 	if endpoint == "" {
 		endpoint = wg.PrimaryIPv4()
 	}
-	inst := store.Instance{
+	inst = store.Instance{
 		Name:           in.Name,
 		Role:           "server",
 		Enabled:        enabled,
@@ -361,18 +367,20 @@ func (s *Service) CreateInstance(in InstanceInput) (store.Instance, error) {
 		return store.Instance{}, err
 	}
 	if err := applyInstance(inst); err != nil {
-		s.syncFirewall()
 		return inst, err
 	}
-	s.syncFirewall()
 	return inst, nil
 }
 
 // SetEnabled 启停实例：停用时撤销策略路由并移除设备，启用时重新下发。
-func (s *Service) SetEnabled(name string, enabled bool) (store.Instance, error) {
+func (s *Service) SetEnabled(name string, enabled bool) (updated store.Instance, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	var updated store.Instance
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
 	if err := s.st.Update(func(c *store.Config) error {
 		for idx := range c.Instances {
 			if c.Instances[idx].Name != name {
@@ -387,22 +395,24 @@ func (s *Service) SetEnabled(name string, enabled bool) (store.Instance, error) 
 		return store.Instance{}, err
 	}
 	if enabled {
-		err := applyInstance(updated)
-		s.syncFirewall()
-		return updated, err
+		return updated, applyInstance(updated)
 	}
 	if _, table := wg.PolicyIDs(name); true {
 		wg.ClearPolicyRouting(table)
 	}
 	wg.RemoveDevice(name)
-	s.syncFirewall()
 	return updated, nil
 }
 
 // DeleteInstance 删除实例并从内核移除接口。
-func (s *Service) DeleteInstance(name string) error {
+func (s *Service) DeleteInstance(name string) (err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
 	found := false
 	if err := s.st.Update(func(c *store.Config) error {
 		out := c.Instances[:0]
@@ -421,7 +431,6 @@ func (s *Service) DeleteInstance(name string) error {
 	if !found {
 		return ErrNotFound
 	}
-	s.syncFirewall()
 	if _, table := wg.PolicyIDs(name); true {
 		wg.ClearPolicyRouting(table)
 	}
@@ -429,11 +438,15 @@ func (s *Service) DeleteInstance(name string) error {
 }
 
 // UpdateInstance 更新服务器设置并增量下发。
-func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance, error) {
+func (s *Service) UpdateInstance(name string, in InstanceInput) (updated store.Instance, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	var updated store.Instance
-	err := s.st.Update(func(c *store.Config) error {
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
+	err = s.st.Update(func(c *store.Config) error {
 		for idx := range c.Instances {
 			i := &c.Instances[idx]
 			if i.Name != name {
@@ -461,6 +474,10 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance,
 				i.DNS = in.DNS
 			}
 			i.Endpoint = in.Endpoint
+			if i.Endpoint == "" && i.Role == "server" {
+				// 与创建路径保持一致：留空表示取本机网卡地址
+				i.Endpoint = wg.PrimaryIPv4()
+			}
 			i.NAT = in.NAT
 			if in.AllowRouter != nil {
 				i.AllowRouter = *in.AllowRouter
@@ -509,7 +526,6 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance,
 		return store.Instance{}, err
 	}
 	err = applyInstance(updated)
-	s.syncFirewall()
 	// apply 会清掉默认接管的策略规则，改完配置后重新等握手，成功再接管
 	if err == nil && updated.Role == "client" && updated.Peer != nil && updated.Peer.RouteMode == "default" {
 		go s.maybeApplyDefaultRoute(updated)
@@ -518,13 +534,21 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (store.Instance,
 }
 
 // AddClient 新增客户端，返回客户端与它的 .conf 文本。
-func (s *Service) AddClient(instName string, in ClientInput) (store.Client, string, error) {
+func (s *Service) AddClient(instName string, in ClientInput) (cl store.Client, conf string, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
 	if in.Name == "" {
 		return store.Client{}, "", errors.New("客户端名称不能为空")
 	}
 	if msg := validateMTU(in.MTU); msg != "" {
+		return store.Client{}, "", errors.New(msg)
+	}
+	if msg := validateClientNets(in); msg != "" {
 		return store.Client{}, "", errors.New(msg)
 	}
 	cfg := s.st.Snapshot()
@@ -554,7 +578,7 @@ func (s *Service) AddClient(instName string, in ClientInput) (store.Client, stri
 	if allowed == "" {
 		allowed = "0.0.0.0/0"
 	}
-	cl := store.Client{
+	cl = store.Client{
 		ID:               "c_" + randomID(),
 		Name:             in.Name,
 		PublicKey:        pub,
@@ -582,27 +606,31 @@ func (s *Service) AddClient(instName string, in ClientInput) (store.Client, stri
 	for _, i := range after.Instances {
 		if i.Name == instName {
 			if err := applyInstance(i); err != nil {
-				s.syncFirewall()
 				return cl, "", err
 			}
 			text, err := ClientConf(i, cl)
-			s.syncFirewall()
 			return cl, text, err
 		}
 	}
-	s.syncFirewall()
 	return cl, "", nil
 }
 
 // UpdateClient 编辑客户端（名称、分流、DNS、到期、对端网段、MTU）。
-func (s *Service) UpdateClient(instName, id string, in ClientInput) (store.Client, error) {
+func (s *Service) UpdateClient(instName, id string, in ClientInput) (updated store.Client, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
 	if msg := validateMTU(in.MTU); msg != "" {
 		return store.Client{}, errors.New(msg)
 	}
-	var updated store.Client
-	err := s.st.Update(func(c *store.Config) error {
+	if msg := validateClientNets(in); msg != "" {
+		return store.Client{}, errors.New(msg)
+	}
+	err = s.st.Update(func(c *store.Config) error {
 		for idx := range c.Instances {
 			i := &c.Instances[idx]
 			if i.Name != instName {
@@ -636,19 +664,22 @@ func (s *Service) UpdateClient(instName, id string, in ClientInput) (store.Clien
 	for _, i := range s.st.Snapshot().Instances {
 		if i.Name == instName {
 			err = applyInstance(i)
-			s.syncFirewall()
 			return updated, err
 		}
 	}
-	s.syncFirewall()
 	return updated, nil
 }
 
 // DeleteClient 删除客户端。
-func (s *Service) DeleteClient(instName, id string) error {
+func (s *Service) DeleteClient(instName, id string) (err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	err := s.st.Update(func(c *store.Config) error {
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
+	err = s.st.Update(func(c *store.Config) error {
 		for idx := range c.Instances {
 			i := &c.Instances[idx]
 			if i.Name != instName {
@@ -669,20 +700,22 @@ func (s *Service) DeleteClient(instName, id string) error {
 	}
 	for _, i := range s.st.Snapshot().Instances {
 		if i.Name == instName {
-			err := applyInstance(i)
-			s.syncFirewall()
-			return err
+			return applyInstance(i)
 		}
 	}
-	s.syncFirewall()
 	return nil
 }
 
 // ToggleClient 启用或禁用客户端。
-func (s *Service) ToggleClient(instName, id string, disabled bool) error {
+func (s *Service) ToggleClient(instName, id string, disabled bool) (err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	err := s.st.Update(func(c *store.Config) error {
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
+	err = s.st.Update(func(c *store.Config) error {
 		for idx := range c.Instances {
 			i := &c.Instances[idx]
 			if i.Name != instName {
@@ -703,12 +736,9 @@ func (s *Service) ToggleClient(instName, id string, disabled bool) error {
 	}
 	for _, i := range s.st.Snapshot().Instances {
 		if i.Name == instName {
-			err := applyInstance(i)
-			s.syncFirewall()
-			return err
+			return applyInstance(i)
 		}
 	}
-	s.syncFirewall()
 	return nil
 }
 
@@ -729,11 +759,15 @@ func (s *Service) ClientConf(instName, id string) (string, error) {
 }
 
 // ReconcileAll 把全部实例的期望态与内核对齐，并清理已删除实例的接口。
-func (s *Service) ReconcileAll() []error {
+func (s *Service) ReconcileAll() (errs []error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); ferr != nil {
+			errs = append(errs, ferr)
+		}
+	}()
 	cfg := s.st.Snapshot()
-	var errs []error
 	known := map[string]bool{}
 	knownTables := map[int]bool{}
 	for _, i := range cfg.Instances {
@@ -782,9 +816,6 @@ func (s *Service) ReconcileAll() []error {
 	// 清理已删除/已停用实例遗留的策略路由表（历史版本删不干净）
 	if cleaned := wg.CleanupOrphanPolicyTables(knownTables); len(cleaned) > 0 {
 		log.Printf("清理残留策略路由表: %v", cleaned)
-	}
-	if err := s.syncFirewall(); err != nil {
-		errs = append(errs, err)
 	}
 	return errs
 }
@@ -836,6 +867,8 @@ func instanceHealthy(i store.Instance) bool {
 
 // syncFirewall 重新生成并应用防火墙规则；nft 不可用时静默跳过。
 func (s *Service) syncFirewall() error {
+	s.fwMu.Lock()
+	defer s.fwMu.Unlock()
 	cfg := s.st.Snapshot()
 	fw.EnsureForwarding(cfg)
 	err := fw.Apply(cfg)
@@ -851,8 +884,8 @@ func (s *Service) syncFirewall() error {
 
 // FirewallState 返回防火墙应用状态，供 /system 展示。
 func (s *Service) FirewallState() (available bool, errMsg string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.fwMu.Lock()
+	defer s.fwMu.Unlock()
 	if !fw.Available() {
 		return false, ""
 	}
@@ -863,11 +896,16 @@ func (s *Service) FirewallState() (available bool, errMsg string) {
 }
 
 // EnforceExpiry 禁用已到期客户端，返回被禁用的数量。
-func (s *Service) EnforceExpiry() (int, error) {
+func (s *Service) EnforceExpiry() (changed int, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		if ferr := s.syncFirewall(); err == nil {
+			err = ferr
+		}
+	}()
 	now := time.Now().Unix()
-	changed := 0
+	changed = 0
 	touched := map[string]bool{}
 	if err := s.st.Update(func(c *store.Config) error {
 		for idx := range c.Instances {
@@ -891,7 +929,6 @@ func (s *Service) EnforceExpiry() (int, error) {
 	for _, i := range s.st.Snapshot().Instances {
 		if touched[i.Name] {
 			if err := applyInstance(i); err != nil {
-				s.syncFirewall()
 				return changed, err
 			}
 			if i.Role == "client" && i.Peer != nil && i.Peer.RouteMode == "default" {
@@ -899,7 +936,6 @@ func (s *Service) EnforceExpiry() (int, error) {
 			}
 		}
 	}
-	s.syncFirewall()
 	return changed, nil
 }
 
@@ -1160,6 +1196,31 @@ func validateMTU(mtu string) string {
 	n, err := strconv.Atoi(strings.TrimSpace(mtu))
 	if err != nil || n < 576 || n > 1500 {
 		return "客户端 MTU 需在 576-1500 之间"
+	}
+	return ""
+}
+
+// validateClientNets 校验设备端的 AllowedIPs 与所在子网。
+// 这两项最终会进入 peer 的 AllowedIPs，非法值会在 wg.Configure 解析时失败，
+// 若先落盘再下发就会出现"已保存但整个实例反复下发失败"的状态。
+func validateClientNets(in ClientInput) string {
+	for _, raw := range strings.Split(in.AllowedIPs, ",") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(raw); err != nil {
+			return "AllowedIPs 中的网段非法: " + raw
+		}
+	}
+	for _, raw := range in.RemoteSubnets {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(raw); err != nil {
+			return "设备端所在子网非法: " + raw
+		}
 	}
 	return ""
 }
