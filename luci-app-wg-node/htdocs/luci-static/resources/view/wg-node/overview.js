@@ -150,7 +150,11 @@ return view.extend({
 				notify(title + _('成功'), 'success');
 			}).catch(function(e) {
 				notify(title + _('失败：') + (e.message || e), 'danger');
-			}).then(refreshStatus);
+			}).then(refreshStatus).then(function() {
+				// 启停后立即刷新日志，便于看到新写入的行
+				if (name === 'start' || name === 'stop' || name === 'restart')
+					return refreshLog();
+			});
 		};
 
 		const btn = function(text, name, style) {
@@ -390,18 +394,30 @@ return view.extend({
 
 		// ---- 服务日志 ----
 		const logBox = E('pre', {
-			style: 'max-height: 24em; overflow: auto; white-space: pre-wrap; word-break: break-all;'
+			style: 'height: 18em; overflow: auto; white-space: pre-wrap; word-break: break-all; ' +
+				'font-size: 12px; background: #f5f5f5; border: 1px solid #ddd; border-radius: 4px; padding: 8px; margin: 0;'
 		}, [ _('加载中…') ]);
+
+		// ubus log read 在部分固件返回 { msg, ... } 对象，这里统一取文本。
+		const logText = function(l) {
+			if (typeof(l) === 'string')
+				return l;
+			if (l && typeof(l) === 'object')
+				return String(l.msg || '');
+			return '';
+		};
 
 		const refreshLog = function() {
 			return callLogRead(1000, false, true).then(function(res) {
-				const lines = (res.log || []).filter(function(l) {
+				const lines = (res.log || []).map(logText).filter(function(l) {
 					return l.indexOf('wg-node') >= 0;
 				}).slice(-200);
 
-				logBox.replaceChildren(lines.length ? lines.join('\n') : _('暂无 wg-node 日志'));
+				logBox.textContent = lines.length
+					? lines.join('\n')
+					: _('暂无 wg-node 日志；服务启动、重启或实例变更后会写入。');
 			}).catch(function(e) {
-				logBox.replaceChildren(_('读取日志失败：') + (e.message || e));
+				logBox.textContent = _('读取日志失败：') + (e.message || e);
 			});
 		};
 
