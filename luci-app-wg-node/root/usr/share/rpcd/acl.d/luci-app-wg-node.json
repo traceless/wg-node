@@ -4,23 +4,28 @@
 		"read": {
 			"uci": [ "wg-node" ],
 			"file": {
-				"/etc/init.d/wg-node": [ "exec" ],
-				"/etc/rc.d/S95wg-node": [ "stat" ],
-				"/etc/wg-node/config.json": [ "read" ],
-				"/sys/class/net/*": [ "stat" ],
-				"/sys/module/wireguard": [ "stat" ],
-				"/usr/sbin/nft": [ "stat" ],
-				"/sbin/nft": [ "stat" ],
-				"/sbin/fw4": [ "stat" ]
+				"/etc/init.d/wg-node": [ "list", "exec" ],
+				"/etc/rc.d/S95wg-node": [ "list" ],
+				"/etc/wg-node/config.json": [ "read", "list" ],
+				"/sys/module/wireguard": [ "list" ],
+				"/usr/sbin/nft": [ "list" ],
+				"/sbin/nft": [ "list" ],
+				"/sbin/fw4": [ "list" ],
+				"/usr/sbin/fw4": [ "list" ]
 			},
 			"ubus": {
-				"log": [ "read" ]
+				"log": [ "read" ],
+				"file": [ "stat", "read", "list", "exec" ],
+				"luci-rpc": [ "getNetworkDevices" ]
 			}
 		},
 		"write": {
 			"uci": [ "wg-node" ],
 			"file": {
-				"/etc/init.d/wg-node": [ "exec" ]
+				"/etc/init.d/wg-node": [ "list", "exec" ]
+			},
+			"ubus": {
+				"file": [ "exec" ]
 			}
 		}
 	}

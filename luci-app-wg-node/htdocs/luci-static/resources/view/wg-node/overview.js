@@ -17,6 +17,13 @@ const callLogRead = rpc.declare({
 	expect: { log: [] }
 });
 
+// 用 luci-rpc 列出网络设备，避免在 ACL 里放开 /sys 下的大量符号链接路径。
+const callNetworkDevices = rpc.declare({
+	object: 'luci-rpc',
+	method: 'getNetworkDevices',
+	expect: { '': {} }
+});
+
 const BADGE_CLASS = {
 	green: 'label label-success',
 	red: 'label label-danger',
@@ -311,29 +318,33 @@ return view.extend({
 		const instanceBox = E('div', {}, [ E('em', {}, [ _('加载中…') ]) ]);
 
 		const refreshInstances = function() {
-			return fs.read(CONF).then(function(text) {
-				const cfg = JSON.parse(text || '{}');
+			return Promise.all([
+				fs.read(CONF).catch(function() { return ''; }),
+				callNetworkDevices().catch(function() { return {}; })
+			]).then(function(r) {
+				let cfg = {};
+				try { cfg = JSON.parse(r[0] || '{}'); }
+				catch (e) { cfg = {}; }
+
+				const devs = r[1] || {};
 				config.instances = cfg.instances || [];
 				config.server = cfg.server || config.server;
 				updatePanel();
-				return Promise.all(config.instances.map(function(inst) {
-					return statOk('/sys/class/net/' + inst.name);
-				}));
-			}).then(function(flags) {
-				const list = config.instances || [];
+
+				const list = config.instances;
 				if (!list.length) {
 					instanceBox.replaceChildren(E('em', {}, [ _('暂无实例，请先在 wg-node 面板中创建。') ]));
 					return;
 				}
 
-				const rows = list.map(function(inst, i) {
+				const rows = list.map(function(inst) {
 					return E('tr', { class: 'tr' }, [
 						E('td', { class: 'td' }, [ E('strong', {}, [ inst.name ]) ]),
 						E('td', { class: 'td' }, [ inst.role === 'client' ? _('客户端') : _('服务端') ]),
 						E('td', { class: 'td' }, [ inst.enabled ? badge(_('是'), 'green') : badge(_('否'), 'gray') ]),
 						E('td', { class: 'td' }, [ inst.listen_port ? String(inst.listen_port) : '—' ]),
 						E('td', { class: 'td' }, [ String((inst.clients || []).length) ]),
-						E('td', { class: 'td' }, [ flags[i] ? badge(_('存在'), 'green') : badge(_('未创建'), 'gray') ])
+						E('td', { class: 'td' }, [ devs[inst.name] ? badge(_('存在'), 'green') : badge(_('未创建'), 'gray') ])
 					]);
 				});
 
