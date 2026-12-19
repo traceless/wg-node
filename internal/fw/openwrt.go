@@ -72,10 +72,9 @@ func desiredSections(cfg *store.Config) map[string]map[string]string {
 		if i.Role != "client" || i.AllowUpstream {
 			out[sec+"_to_lan"] = map[string]string{"type": "forwarding", "src": zone, "dest": "lan"}
 		}
-		// 出方向：本机 LAN → 隧道，允许 LAN 设备经隧道出网
-		if i.Role != "client" || i.LANViaTunnel {
-			out["lan_to_"+sec] = map[string]string{"type": "forwarding", "src": "lan", "dest": zone}
-		}
+		// 出方向始终放行：LAN 流量是否走隧道由路由决定，防火墙不再做二次判断。
+		// 否则「路由进隧道、防火墙丢弃」会让 LAN 设备直接断网。
+		out["lan_to_"+sec] = map[string]string{"type": "forwarding", "src": "lan", "dest": zone}
 	}
 	return out
 }

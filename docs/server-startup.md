@@ -113,7 +113,7 @@ config forwarding 'lan_to_wg_node_wgn1'
     option dest 'wg_node_wgn1'
 ```
 
-服务端角色默认生成三条 forwarding：设备端可上网、设备端可访问本机 LAN、LAN 可访问设备端。
+所有角色都生成 `wg_node_wgn1_to_wan` 与 `lan_to_wg_node_wgn1`：出方向（LAN → 隧道）永久放行，LAN 是否走隧道完全由路由决定，避免“路由进隧道、防火墙丢弃”造成的断网。`wg_node_wgn1_to_lan`（入方向，隧道 → LAN）仍由「允许访问内网 / 允许上级访问本机内网」控制。
 
 ### 4.2 非 OpenWrt（nft）
 

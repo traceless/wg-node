@@ -84,6 +84,16 @@ func (f FlexInt) MarshalJSON() ([]byte, error) {
 	return []byte(strconv.FormatInt(int64(f), 10)), nil
 }
 
+// lanExempt 返回全局接管时需要按入接口豁免的 LAN 侧接口。
+// 开启「本机 LAN 经隧道出网」时返回 nil，LAN 流量与路由器自身一致走隧道。
+func lanExempt(i store.Instance) []string {
+	if i.LANViaTunnel {
+		return nil
+	}
+	ifaces := wg.LANInterfaces()
+	return ifaces
+}
+
 // CreateInstance 新建实例并立即下发。
 // syncDefaultRoute 依据最近握手时间启用或撤销默认路由接管（fail-open）。
 func (s *Service) syncDefaultRoute(i store.Instance) {
@@ -97,12 +107,12 @@ func (s *Service) syncDefaultRoute(i store.Instance) {
 		}
 	}
 	if alive {
-		if err := wg.EnsurePolicyRouting(i.Name, mark, table); err != nil {
+		if err := wg.EnsurePolicyRouting(i.Name, mark, table, lanExempt(i)); err != nil {
 			log.Printf("[%s] 启用默认路由接管失败: %v", i.Name, err)
 		}
 		return
 	}
-	wg.ClearPolicyRouting(mark, table)
+	wg.ClearPolicyRouting(table)
 }
 
 // maybeApplyDefaultRoute 等上游握手成功后再接管默认路由。
@@ -117,7 +127,7 @@ func (s *Service) maybeApplyDefaultRoute(i store.Instance) {
 			for _, p := range st.Peers {
 				if !p.LastHandshake.IsZero() && time.Since(p.LastHandshake) < 150*time.Second {
 					mark, table := wg.PolicyIDs(i.Name)
-					if err := wg.EnsurePolicyRouting(i.Name, mark, table); err != nil {
+					if err := wg.EnsurePolicyRouting(i.Name, mark, table, lanExempt(i)); err != nil {
 						log.Printf("[%s] 启用默认路由接管失败: %v", i.Name, err)
 					}
 					return
@@ -126,8 +136,8 @@ func (s *Service) maybeApplyDefaultRoute(i store.Instance) {
 		}
 		time.Sleep(time.Second)
 	}
-	mark, table := wg.PolicyIDs(i.Name)
-	wg.ClearPolicyRouting(mark, table)
+	_, table := wg.PolicyIDs(i.Name)
+	wg.ClearPolicyRouting(table)
 	log.Printf("[%s] 上游 15 秒内未握手，暂不接管默认路由（本机上网不受影响）", i.Name)
 }
 
@@ -381,8 +391,8 @@ func (s *Service) SetEnabled(name string, enabled bool) (store.Instance, error) 
 		s.syncFirewall()
 		return updated, err
 	}
-	if mark, table := wg.PolicyIDs(name); true {
-		wg.ClearPolicyRouting(mark, table)
+	if _, table := wg.PolicyIDs(name); true {
+		wg.ClearPolicyRouting(table)
 	}
 	wg.RemoveDevice(name)
 	s.syncFirewall()
@@ -412,8 +422,8 @@ func (s *Service) DeleteInstance(name string) error {
 		return ErrNotFound
 	}
 	s.syncFirewall()
-	if mark, table := wg.PolicyIDs(name); true {
-		wg.ClearPolicyRouting(mark, table)
+	if _, table := wg.PolicyIDs(name); true {
+		wg.ClearPolicyRouting(table)
 	}
 	return wg.RemoveDevice(name)
 }
@@ -725,8 +735,13 @@ func (s *Service) ReconcileAll() []error {
 	cfg := s.st.Snapshot()
 	var errs []error
 	known := map[string]bool{}
+	knownTables := map[int]bool{}
 	for _, i := range cfg.Instances {
 		known[i.Name] = true
+		if i.Enabled && i.Role == "client" && i.Peer != nil && i.Peer.RouteMode == "default" {
+			_, table := wg.PolicyIDs(i.Name)
+			knownTables[table] = true
+		}
 		if !i.Enabled {
 			// 只需确保设备不存在，不存在就什么都不做
 			if _, err := wg.Status(i.Name); err == nil {
@@ -763,6 +778,10 @@ func (s *Service) ReconcileAll() []error {
 		}
 	} else {
 		errs = append(errs, err)
+	}
+	// 清理已删除/已停用实例遗留的策略路由表（历史版本删不干净）
+	if cleaned := wg.CleanupOrphanPolicyTables(knownTables); len(cleaned) > 0 {
+		log.Printf("清理残留策略路由表: %v", cleaned)
 	}
 	if err := s.syncFirewall(); err != nil {
 		errs = append(errs, err)
@@ -965,8 +984,8 @@ func applyInstance(i store.Instance) error {
 		// 默认接管（0.0.0.0/0）绝不能在 apply 时直接生效：上游不可达时
 		// 整机流量会被灌进死隧道，设备立刻失联。策略路由只在握手确认成功后，
 		// 由 maybeApplyDefaultRoute / syncDefaultRoute 写入。
-		mark, table := wg.PolicyIDs(i.Name)
-		wg.ClearPolicyRouting(mark, table)
+		_, table := wg.PolicyIDs(i.Name)
+		wg.ClearPolicyRouting(table)
 	}
 	return nil
 }

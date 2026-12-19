@@ -326,8 +326,10 @@ func SetFirewallMark(name string, mark int) error {
 }
 
 // EnsurePolicyRouting 为「全局接管」的客户端接口建立 fwmark 策略路由。
-// 等价于 wg-quick 的做法：not fwmark M lookup T / suppress_prefixlength 0 lookup main。
-func EnsurePolicyRouting(name string, mark, table int) error {
+// exemptIfaces 非空时，为这些接口的入向流量加例外规则，直接查 main 表。
+// 用入接口而不是源网段匹配：本机发出的报文源地址也在 LAN 网段内，
+// 按源网段豁免会把路由器自身流量一起放开，导致接管失效。
+func EnsurePolicyRouting(name string, mark, table int, exemptIfaces []string) error {
 	link, err := netlink.LinkByName(name)
 	if err != nil {
 		return err
@@ -339,6 +341,27 @@ func EnsurePolicyRouting(name string, mark, table int) error {
 	// 也会被塞进隧道；对端不允许转发到 LAN 时表现为整机失联。
 	flushPolicyTable(table)
 	copyMainRoutes(table, link.Attrs().Index)
+	clearPolicyRules(table)
+
+	base := policyBase(table)
+	seen := map[string]bool{}
+	slot := 0
+	for _, iface := range exemptIfaces {
+		if iface == "" || seen[iface] || slot >= maxExempt {
+			continue
+		}
+		seen[iface] = true
+		r := netlink.NewRule()
+		r.Family = netlink.FAMILY_V4
+		r.Priority = base + slot
+		r.IifName = iface
+		r.Table = unix.RT_TABLE_MAIN
+		if err := netlink.RuleAdd(r); err != nil {
+			return fmt.Errorf("写入 LAN 豁免规则失败: %w", err)
+		}
+		slot++
+	}
+
 	defaultDst := &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}
 	if err := netlink.RouteReplace(&netlink.Route{
 		LinkIndex: link.Attrs().Index,
@@ -349,7 +372,7 @@ func EnsurePolicyRouting(name string, mark, table int) error {
 	}
 	r1 := netlink.NewRule()
 	r1.Family = netlink.FAMILY_V4
-	r1.Priority = policyBase(table)
+	r1.Priority = base + maxExempt
 	r1.Invert = true
 	r1.Mark = uint32(mark)
 	fullMask := uint32(0xffffffff)
@@ -360,7 +383,7 @@ func EnsurePolicyRouting(name string, mark, table int) error {
 	}
 	r2 := netlink.NewRule()
 	r2.Family = netlink.FAMILY_V4
-	r2.Priority = policyBase(table) + 1
+	r2.Priority = base + maxExempt + 1
 	r2.Table = unix.RT_TABLE_MAIN
 	r2.SuppressPrefixlen = 0
 	return ensureRule(r2)
@@ -420,29 +443,74 @@ func ensureRule(r *netlink.Rule) error {
 	return nil
 }
 
-// policyBase 返回某路由表对应的规则起始优先级，成对占用 base 与 base+1。
-func policyBase(table int) int { return 10000 + (table%800)*2 }
+const (
+	// maxExempt 是 LAN 豁免规则的最大条数（占用 base+0..base+2）。
+	maxExempt = 3
+	// policySlots 是每个实例占用的优先级槽位数：3 条豁免 + not fwmark + suppress，留余量。
+	policySlots = 8
+	// policyTableMin/Max 是本工具占用的策略路由表号范围，用于清理孤儿表。
+	policyTableMin = 2000
+	policyTableMax = 2799
+)
+
+// policyBase 返回某路由表对应的规则起始优先级。
+func policyBase(table int) int { return 10000 + (table%800)*policySlots }
+
+// policyLegacyBase 是旧版（每实例 2 个槽位）的起始优先级，仅用于清理升级前的残留。
+func policyLegacyBase(table int) int { return 10000 + (table%800)*2 }
+
+// clearPolicyRules 删除该表占用的全部规则，同时清理旧版布局的残留。
+func clearPolicyRules(table int) {
+	drop := map[int]bool{}
+	base := policyBase(table)
+	for i := 0; i < policySlots; i++ {
+		drop[base+i] = true
+	}
+	old := policyLegacyBase(table)
+	drop[old] = true
+	drop[old+1] = true
+	rules, err := netlink.RuleList(netlink.FAMILY_V4)
+	if err != nil {
+		return
+	}
+	for _, r := range rules {
+		// 成对规则必须一起删，只删 not fwmark 会留下 suppress 规则，
+		// 导致主表默认路由被抑制、整机断网。
+		if drop[r.Priority] {
+			_ = netlink.RuleDel(&r)
+		}
+	}
+}
 
 // ClearPolicyRouting 删除该接口的策略路由规则与表。
-func ClearPolicyRouting(mark, table int) {
-	base := policyBase(table)
-	rules, err := netlink.RuleList(netlink.FAMILY_V4)
-	if err == nil {
-		for _, r := range rules {
-			// 两条成对规则（not fwmark / suppress_prefixlength）必须一起删，
-			// 只删前一条会留下 suppress 规则，导致主表默认路由被抑制、整机断网。
-			if r.Priority == base || r.Priority == base+1 {
-				_ = netlink.RuleDel(&r)
-			}
+func ClearPolicyRouting(table int) {
+	clearPolicyRules(table)
+	flushPolicyTable(table)
+}
+
+// CleanupOrphanPolicyTables 清理不在 known 里的策略表残留，返回被清理的表号。
+// netlink 的 RouteList 默认只返回 main 表的路由，旧版清理逻辑因此删不掉策略表
+// 里的路由：这些孤儿路由不参与转发，但会在 LuCI 的路由页里重复显示。
+func CleanupOrphanPolicyTables(known map[int]bool) []int {
+	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V4,
+		&netlink.Route{Table: unix.RT_TABLE_UNSPEC}, netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return nil
+	}
+	orphan := map[int]bool{}
+	for _, r := range routes {
+		if r.Table >= policyTableMin && r.Table <= policyTableMax && !known[r.Table] {
+			orphan[r.Table] = true
 		}
 	}
-	if routes, err := netlink.RouteList(nil, netlink.FAMILY_V4); err == nil {
-		for _, r := range routes {
-			if r.Table == table {
-				_ = netlink.RouteDel(&r)
-			}
-		}
+	var cleaned []int
+	for t := range orphan {
+		clearPolicyRules(t)
+		flushPolicyTable(t)
+		cleaned = append(cleaned, t)
 	}
+	sort.Ints(cleaned)
+	return cleaned
 }
 
 // PolicyIDs 由实例名推导 fwmark 与路由表号（稳定且不易冲突）。
@@ -583,18 +651,31 @@ func PrimaryIPv4() string {
 
 // LANSubnets 返回本机非 WAN、非 WireGuard 接口上的 IPv4 /24 网段，用于客户端分流预设。
 // 旁路由场景下默认路由所在接口同时也是 LAN 口，排除后为空时回退为全部候选。
-func LANSubnets() []string {
-	wan := ""
-	if routes, err := netlink.RouteList(nil, netlink.FAMILY_V4); err == nil {
-		for _, r := range routes {
-			if r.Dst == nil && r.LinkIndex > 0 {
-				if l, err := netlink.LinkByIndex(r.LinkIndex); err == nil {
-					wan = l.Attrs().Name
-				}
-				break
+// defaultRouteLinkName 返回主表默认路由的出接口名，找不到时返回空串。
+// 默认路由的 Dst 可能是 nil，也可能是 0.0.0.0/0，两种都要识别。
+func defaultRouteLinkName() string {
+	routes, err := netlink.RouteList(nil, netlink.FAMILY_V4)
+	if err != nil {
+		return ""
+	}
+	for _, r := range routes {
+		if r.Dst != nil {
+			if ones, _ := r.Dst.Mask.Size(); ones != 0 {
+				continue
 			}
 		}
+		if r.LinkIndex <= 0 {
+			continue
+		}
+		if l, err := netlink.LinkByIndex(r.LinkIndex); err == nil {
+			return l.Attrs().Name
+		}
 	}
+	return ""
+}
+
+func LANSubnets() []string {
+	wan := defaultRouteLinkName()
 	links, err := netlink.LinkList()
 	if err != nil {
 		return nil
@@ -635,6 +716,46 @@ func LANSubnets() []string {
 	out := nonWan
 	if len(out) == 0 {
 		// 旁路由：唯一的 LAN 口同时承载默认路由，不能当成 WAN 排除
+		out = all
+	}
+	sort.Strings(out)
+	return out
+}
+
+// LANInterfaces 返回本机 LAN 侧（非 WAN、非隧道、非 loopback）的接口名。
+// 全局接管时按入接口豁免这些接口的转发流量，使「本机 LAN 不经过隧道」仍然成立。
+func LANInterfaces() []string {
+	wan := defaultRouteLinkName()
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil
+	}
+	var all, nonWan []string
+	seenAll := map[string]bool{}
+	seenNon := map[string]bool{}
+	for _, l := range links {
+		name := l.Attrs().Name
+		if name == "lo" || strings.HasPrefix(name, "wg") {
+			continue
+		}
+		if l.Attrs().OperState == netlink.OperDown {
+			continue
+		}
+		addrs, err := netlink.AddrList(l, netlink.FAMILY_V4)
+		if err != nil || len(addrs) == 0 {
+			continue
+		}
+		if !seenAll[name] {
+			seenAll[name] = true
+			all = append(all, name)
+		}
+		if name != wan && !seenNon[name] {
+			seenNon[name] = true
+			nonWan = append(nonWan, name)
+		}
+	}
+	out := nonWan
+	if len(out) == 0 {
 		out = all
 	}
 	sort.Strings(out)

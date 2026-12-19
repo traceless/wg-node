@@ -100,7 +100,7 @@ export default async function settingsView(ctx) {
 					field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('包含 0.0.0.0/0 时自动配置 fwmark 策略路由', 'Includes 0.0.0.0/0 enables policy routing')),
 					field(t('保活间隔', 'Keepalive'), cKa),
 					switchRow(cUpstream, t('允许上级访问本机内网', 'Allow upstream to reach this LAN'), t('入方向：还需在上级节点把本机内网网段加入本 peer 的 AllowedIPs', 'Inbound: also add this LAN subnet to this peer upstream')),
-					switchRow(cLanVia, t('本机 LAN 经隧道出网', 'Route local LAN through tunnel'), t('出方向：允许本机 LAN 设备端经隧道上网', 'Outbound: let LAN devices use the tunnel')),
+					switchRow(cLanVia, t('LAN 经隧道出网', 'Route LAN through tunnel'), t('接管本机 LAN 的默认路由，关闭时 LAN 设备继续走本地出口；访问对端网段不受此开关影响', 'Take over the LAN default route; when off, LAN devices keep using the local uplink. Reaching remote subnets is unaffected')),
 					lanExtra,
 					saveBtn,
 				],

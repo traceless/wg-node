@@ -115,7 +115,7 @@ function importModal(ctx) {
 			]),
 			el('label', { class: 'form-check form-switch mt-2' }, [
 				via,
-				el('span', { class: 'form-check-label' }, [t('本机 LAN 经隧道出网', 'Route local LAN through tunnel')]),
+				el('span', { class: 'form-check-label' }, [t('LAN 经隧道出网', 'Route LAN through tunnel')]),
 			]),
 		],
 		footer: [el('button', { class: 'btn btn-link', onclick: () => m.close() }, [t('取消', 'Cancel')]), submit],
@@ -200,7 +200,7 @@ function newInstanceModal(ctx) {
 		]),
 		el('label', { class: 'form-check form-switch' }, [
 			cVia,
-			el('span', { class: 'form-check-label' }, [t('本机 LAN 经隧道出网（自动 SNAT）', 'Route local LAN through tunnel (auto SNAT)')]),
+			el('span', { class: 'form-check-label' }, [t('LAN 经隧道出网（自动 SNAT）', 'Route LAN through tunnel (auto SNAT)')]),
 		]),
 		el('div', { class: 'form-hint' }, [t('入方向需在上级节点把本机内网网段加入本 peer 的 AllowedIPs；出方向会自动检测本机 LAN 网段并做 SNAT。', 'Inbound requires adding this LAN subnet upstream; outbound auto-detects LAN subnets and applies SNAT.')]),
 	]);
