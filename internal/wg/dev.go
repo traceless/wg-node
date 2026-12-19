@@ -674,8 +674,6 @@ func PrimaryIPv4() string {
 	return fallback
 }
 
-// LANSubnets 返回本机非 WAN、非 WireGuard 接口上的 IPv4 /24 网段，用于客户端分流预设。
-// 旁路由场景下默认路由所在接口同时也是 LAN 口，排除后为空时回退为全部候选。
 // defaultRouteLinkName 返回主表默认路由的出接口名，找不到时返回空串。
 // 默认路由的 Dst 可能是 nil，也可能是 0.0.0.0/0，两种都要识别。
 func defaultRouteLinkName() string {
@@ -699,6 +697,9 @@ func defaultRouteLinkName() string {
 	return ""
 }
 
+// LANSubnets 返回本机可用的局域网网段（按 /24 归并），供客户端实例的 LAN 出隧道 SNAT 使用。
+// 排除回环、WireGuard、默认路由所在接口（WAN）以及容器/隧道类虚拟接口。
+// 默认路由口同时就是唯一 LAN 口的旁路由场景下会返回空，此时需要手工填写网段。
 func LANSubnets() []string {
 	wan := defaultRouteLinkName()
 	links, err := netlink.LinkList()
@@ -706,18 +707,10 @@ func LANSubnets() []string {
 		return nil
 	}
 	seen := map[string]bool{}
-	all := []string{}
-	nonWan := []string{}
-	add := func(dst []string, s string) []string {
-		if seen[s] {
-			return dst
-		}
-		seen[s] = true
-		return append(dst, s)
-	}
+	out := []string{}
 	for _, l := range links {
 		name := l.Attrs().Name
-		if name == "lo" || strings.HasPrefix(name, "wg") {
+		if name == "lo" || strings.HasPrefix(name, "wg") || name == wan || isVirtualLink(name) {
 			continue
 		}
 		if l.Attrs().OperState == netlink.OperDown {
@@ -728,23 +721,31 @@ func LANSubnets() []string {
 			continue
 		}
 		for _, a := range addrs {
-			if a.IPNet == nil || a.IP == nil || a.IP.IsLoopback() {
+			if a.IPNet == nil || a.IP == nil || a.IP.IsLoopback() || a.IP.IsLinkLocalUnicast() {
 				continue
 			}
 			s := a.IP.Mask(net.CIDRMask(24, 32)).String() + "/24"
-			all = add(all, s)
-			if name != wan {
-				nonWan = add(nonWan, s)
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
 			}
 		}
 	}
-	out := nonWan
-	if len(out) == 0 {
-		// 旁路由：唯一的 LAN 口同时承载默认路由，不能当成 WAN 排除
-		out = all
-	}
 	sort.Strings(out)
 	return out
+}
+
+// isVirtualLink 判断容器/隧道类虚拟接口，这些网段不应写进 LAN 出隧道的 SNAT。
+func isVirtualLink(name string) bool {
+	for _, p := range []string{
+		"docker", "veth", "virbr", "tun", "tap", "zt", "tailscale",
+		"lxcbr", "lxdbr", "cni", "kube", "dummy",
+	} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // LANInterfaces 返回本机 LAN 侧（非 WAN、非隧道、非 loopback）的接口名。

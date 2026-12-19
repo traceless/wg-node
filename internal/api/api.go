@@ -20,13 +20,14 @@ type Server struct {
 	svc     *core.Service
 	st      *store.Store
 	sess    *sessionStore
+	guard   *loginGuard
 	token   string
 	version string
 }
 
 // New 构造 HTTP 层。
 func New(svc *core.Service, st *store.Store, token, version string) *Server {
-	return &Server{svc: svc, st: st, sess: newSessions(), token: token, version: version}
+	return &Server{svc: svc, st: st, sess: newSessions(), guard: newLoginGuard(), token: token, version: version}
 }
 
 // Handler 返回根处理器：登录相关接口免鉴权，其余走会话或令牌。

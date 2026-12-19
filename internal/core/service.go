@@ -296,10 +296,8 @@ func (s *Service) CreateInstance(in InstanceInput) (inst store.Instance, err err
 			}
 			priv = generated
 		}
+		// 留空表示自动探测：探测结果不落盘，每次应用防火墙时按当前接口重算。
 		subs := normalizeLANSubnets(in.LANSubnets)
-		if len(subs) == 0 && in.LANViaTunnel {
-			subs = normalizeLANSubnets(wg.LANSubnets())
-		}
 		inst = store.Instance{
 			Name:          in.Name,
 			Role:          "client",
@@ -518,12 +516,8 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (updated store.I
 				i.AllowUpstream = in.AllowUpstream
 				i.LANViaTunnel = in.LANViaTunnel
 				i.LANSnat = resolveLANSnat(in.LANSnat, in.LANViaTunnel)
-				if len(in.LANSubnets) > 0 {
-					i.LANSubnets = normalizeLANSubnets(in.LANSubnets)
-				}
-				if i.LANViaTunnel && len(i.LANSubnets) == 0 {
-					i.LANSubnets = normalizeLANSubnets(wg.LANSubnets())
-				}
+				// 留空表示自动探测；探测结果不落盘，应用时按当前接口重算。
+				i.LANSubnets = normalizeLANSubnets(in.LANSubnets)
 			}
 			if i.Role == "client" && in.Peer != nil {
 				peer := *in.Peer
@@ -897,6 +891,16 @@ func (s *Service) syncFirewall() error {
 	s.fwMu.Lock()
 	defer s.fwMu.Unlock()
 	cfg := s.st.Snapshot()
+	// LAN 网段留空表示自动探测：不落盘，每次应用时按当前接口重算，
+	// 避免 LAN 网段或接口变化后 SNAT 规则滞后。
+	if subs := wg.LANSubnets(); len(subs) > 0 {
+		for idx := range cfg.Instances {
+			inst := &cfg.Instances[idx]
+			if inst.Role == "client" && inst.LANViaTunnel && len(inst.LANSubnets) == 0 {
+				inst.LANSubnets = subs
+			}
+		}
+	}
 	fw.EnsureForwarding(cfg)
 	err := fw.Apply(cfg)
 	if errors.Is(err, fw.ErrUnavailable) {

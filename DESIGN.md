@@ -83,7 +83,8 @@
 ```
 /etc/wg-node/config.json      # 主配置（0600，含 schema 版本）
 /var/lib/wg-node/backup/      # 备份文件（可选自动备份）
-/var/log/wg-node.log          # 审计与运行日志（轮转交给平台）
+                              # 运行日志写 stdout，由平台收集：OpenWrt 进 procd/logd
+                              # 内存环形缓冲（log_size，默认 512KB），不落盘
 ```
 
 ### 3.2 JSON 结构
@@ -233,7 +234,13 @@ table inet wg_node {
 ```
 
 - 服务端角色：input 放行监听端口，forward 处理设备端互访与出网，postrouting 做 tunnel→WAN 的 SNAT。
-- 客户端角色：若需要「本机 LAN 经隧道访问对端」（把本节点当出口），加一条 LAN→tunnel 的 SNAT，默认关闭；`allow_router` 语义此时表示「是否接受来自隧道对端访问本机」。
+- 客户端角色：开启「LAN 经隧道出网（自动 SNAT）」后，按 `lan_subnets` 精确匹配追加
+  `<LAN 网段> oifname <隧道口> masquerade`。网段留空表示自动探测：每次应用防火墙时按
+  当前接口重算，排除默认路由接口（WAN）与容器/虚拟接口（docker/veth/tun/tap…），且结果
+  **不落盘**，避免网段变化后规则滞后。是否走隧道由 peer 的 `AllowedIPs` 决定，该开关只
+  影响源地址是否改写；`allow_router` 语义此时表示「是否接受来自隧道对端访问本机」。
+- 不使用 zone 级 `masq`：zone masq 按出接口无条件改写源地址，会把「隧道进来又转发出去」
+  的流量一起改写，无法按源网段精确控制；独立表里的显式规则还可带 comment 便于排障。
 
 ### 5.2 应用方式
 
@@ -323,7 +330,8 @@ make package/luci-app-wg-node/compile V=s
 
 - 安装内容（`wg-node`）：`/usr/bin/wg-node`、`/etc/init.d/wg-node`（procd，`respawn 3600 5 5`）、`/etc/config/wg-node`、`/etc/hotplug.d/iface/90-wg-node`、空目录 `/etc/wg-node/`
 - 依赖：`kmod-wireguard`、`nftables`、`kmod-nf-nat`、`kmod-nf-conntrack`
-- 首次启动使用默认管理口令 `123456`，登录后应立即修改；Web 端口 `7099`
+- 首次启动生成随机管理口令（16 字符 Base32，80 位熵），明文只打印一次到日志
+  （`logread | grep 已生成管理口令`）；仍在使用历史固定口令 `123456` 时自动轮换。Web 端口 `7099`
 - 配置与备份在 `/etc/wg-node/`，随 sysupgrade 保留
 
 #### 8.1.1 LuCI 管理页面（luci-app-wg-node）
@@ -332,11 +340,11 @@ make package/luci-app-wg-node/compile V=s
 
 | 区域 | 能力 |
 |---|---|
-| 服务状态 | 顶部显示运行状态（`init running`，禁用时显示「已禁用」），10 秒轮询 |
+| 服务状态 | 顶部显示运行状态（`init running`，禁用时显示「已禁用」），标题旁以小字灰体显示 `wg-node -version`，10 秒轮询 |
 | 服务配置 | 「启动服务」勾选框、端口（固定监听 `0.0.0.0`，默认 `7099`）；「保存并应用」同时保存启用状态与端口并 `restart`，「重启」只重启服务；下方「免密跳转」按 10 分钟窗口生成临时令牌链接，支持一键打开与复制 |
 | 实例概览 | 解析 `/etc/wg-node/config.json`，展示名称/角色/启用/端口/对端设备数，并用 `luci-rpc getNetworkDevices` 判断接口是否已创建 |
 | 依赖自检 | 顶部状态行下方显示 `nftables`、`WireGuard`、`fw4` 是否正常，随 10 秒轮询刷新 |
-| 服务日志 | 通过 ubus `log.read` 过滤 `wg-node` 关键字，固定高度滚动框，启停后自动刷新 |
+| 服务日志 | ubus `log.read`（`lines=1000, stream=false, oneshot=true`）取 logd 环形缓冲，过滤 `wg-node` 后显示最后 200 行；源码是 logd 内存环形缓冲（`log_size`，默认 512KB），不落盘，越早的日志会被滚掉 |
 
 监听地址在 init 脚本中通过 `config_load wg-node` 读取，以 `-listen` 参数覆盖
 `config.json` 里的 `server.listen`，因此 UCI 是 OpenWrt 上的唯一权威来源；直接改
@@ -368,8 +376,11 @@ iface 热插拔的 `-once` 重新拉起。
 
 ## 9. 安全
 
-- 默认监听 `0.0.0.0:7099`，首次启动口令为 `123456`，登录后应立即修改。
-- 口令存储 `argon2id`；会话 cookie `HttpOnly`、`SameSite=Strict`、可选 `Secure`。
+- 默认监听 `0.0.0.0:7099`；首次启动生成随机口令并打印到日志，登录后可在「系统」页修改。
+- 口令存储 `argon2id`；新口令长度 8–128 位且不能与原口令相同；会话 cookie `HttpOnly`、
+  `SameSite=Strict`、可选 `Secure`。
+- 登录失败按来源 IP 计数：连续 5 次错误冻结 10 分钟（`429` + `Retry-After`），成功即清零；
+  计数在内存中，进程重启清零。每次失败与冻结都会写日志。
 - 可选 TLS：自签证书由工具生成（`/etc/wg-node/tls/`）。
 - 单管理员角色；写操作记审计日志。
 - 备份文件含私钥，导出时前端明确提示。

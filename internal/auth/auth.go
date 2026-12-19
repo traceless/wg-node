@@ -4,6 +4,7 @@ package auth
 import (
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base32"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -34,6 +35,15 @@ func Hash(password string) (string, error) {
 		argon2.Version, memoryKiB, timeCost, threads,
 		base64.RawStdEncoding.EncodeToString(salt),
 		base64.RawStdEncoding.EncodeToString(key)), nil
+}
+
+// RandomPassword 生成 80 位熵的随机口令（Base32 无填充，16 个字符）。
+func RandomPassword() (string, error) {
+	b := make([]byte, 10)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b)), nil
 }
 
 // Verify 校验口令是否匹配编码串。

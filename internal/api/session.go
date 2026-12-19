@@ -4,7 +4,12 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"fmt"
+	"log"
+	"math"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +63,96 @@ func (s *sessionStore) drop(id string) {
 	s.mu.Unlock()
 }
 
+// ---------- 登录失败冻结 ----------
+
+const (
+	// maxLoginFailures 是触发冻结的连续失败次数。
+	maxLoginFailures = 5
+	// loginLockDuration 是触发后的冻结时长。
+	loginLockDuration = 10 * time.Minute
+	// maxPasswordLen 是口令输入长度上限，避免超长输入拖慢哈希校验。
+	maxPasswordLen = 128
+)
+
+type loginAttempt struct {
+	fails int
+	until time.Time
+	last  time.Time
+}
+
+// loginGuard 按来源 IP 统计登录失败次数，超过阈值后冻结一段时间。
+// 状态只存在内存里，进程重启即清零。
+type loginGuard struct {
+	mu sync.Mutex
+	m  map[string]*loginAttempt
+}
+
+func newLoginGuard() *loginGuard { return &loginGuard{m: map[string]*loginAttempt{}} }
+
+// blocked 返回剩余冻结时长，未冻结时返回 0。
+func (g *loginGuard) blocked(key string) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.m[key]
+	if a == nil || a.until.IsZero() || time.Now().After(a.until) {
+		return 0
+	}
+	return time.Until(a.until)
+}
+
+// fail 记录一次失败，返回已连续失败次数以及触发冻结时的冻结时长。
+func (g *loginGuard) fail(key string) (int, time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	now := time.Now()
+	g.pruneLocked(now)
+
+	a := g.m[key]
+	if a == nil {
+		a = &loginAttempt{}
+		g.m[key] = a
+	}
+	a.last = now
+	a.fails++
+	if a.fails >= maxLoginFailures {
+		a.fails = 0
+		a.until = now.Add(loginLockDuration)
+		return maxLoginFailures, loginLockDuration
+	}
+	return a.fails, 0
+}
+
+func (g *loginGuard) reset(key string) {
+	g.mu.Lock()
+	delete(g.m, key)
+	g.mu.Unlock()
+}
+
+func (g *loginGuard) pruneLocked(now time.Time) {
+	for k, a := range g.m {
+		if now.Sub(a.last) > 2*loginLockDuration {
+			delete(g.m, k)
+		}
+	}
+}
+
+// writeLocked 返回 429 并带上 Retry-After。
+func writeLocked(w http.ResponseWriter, d time.Duration) {
+	secs := int(math.Ceil(d.Seconds()))
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeErr(w, http.StatusTooManyRequests, "locked",
+		fmt.Sprintf("口令错误次数过多，请 %d 分钟后重试", (secs+59)/60))
+}
+
+// clientIP 取请求来源 IP，用于失败计数。
+func clientIP(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
 // ---------- 登录相关处理 ----------
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +160,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method", "方法不支持")
 		return
 	}
+
+	ip := clientIP(r)
+	if d := s.guard.blocked(ip); d > 0 {
+		writeLocked(w, d)
+		return
+	}
+
 	var body struct {
 		User     string `json:"user"`
 		Password string `json:"password"`
@@ -73,14 +175,34 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
+	body.User = strings.TrimSpace(body.User)
+	if len(body.User) > 64 || len(body.Password) > maxPasswordLen {
+		writeErr(w, http.StatusBadRequest, "bad_input", "用户名或口令过长")
+		return
+	}
+	if body.Password == "" {
+		writeErr(w, http.StatusBadRequest, "bad_input", "口令不能为空")
+		return
+	}
+
 	cfg := s.st.Snapshot()
 	if body.User == "" {
 		body.User = cfg.Server.Auth.User
 	}
 	if body.User != cfg.Server.Auth.User || !auth.Verify(cfg.Server.Auth.PassHash, body.Password) {
-		writeErr(w, http.StatusUnauthorized, "bad_credentials", "用户名或口令错误")
+		n, lock := s.guard.fail(ip)
+		if lock > 0 {
+			log.Printf("登录失败次数达到上限，来源 %s 已冻结 %s", ip, lock)
+			writeLocked(w, lock)
+			return
+		}
+		log.Printf("登录失败（%d/%d）：用户 %q 来源 %s", n, maxLoginFailures, body.User, ip)
+		remain := maxLoginFailures - n
+		writeErr(w, http.StatusUnauthorized, "bad_credentials",
+			fmt.Sprintf("用户名或口令错误，还可尝试 %d 次", remain))
 		return
 	}
+	s.guard.reset(ip)
 	s.issueSession(w)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": cfg.Server.Auth.User})
 }
@@ -150,8 +272,12 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
-	if len(body.New) < 6 {
-		writeErr(w, http.StatusBadRequest, "weak", "新口令至少 6 位")
+	if len(body.New) < 8 || len(body.New) > maxPasswordLen {
+		writeErr(w, http.StatusBadRequest, "weak", "新口令长度需为 8-128 位")
+		return
+	}
+	if body.New == body.Old {
+		writeErr(w, http.StatusBadRequest, "weak", "新口令不能与原口令相同")
 		return
 	}
 	cfg := s.st.Snapshot()
