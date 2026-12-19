@@ -173,16 +173,20 @@ func syncOpenWRT(cfg *store.Config) error {
 		}
 	}
 	if len(lines) == 0 {
-		return nil
-	}
-
-	lines = append(lines, "commit firewall")
-	cmd := exec.Command("uci", "-q", "batch")
-	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("写入 fw4 配置失败: %v: %s", err, strings.TrimSpace(stderr.String()))
+		// uci 与期望一致，但运行中的 nft 可能落后（快照恢复、手工刷新等），
+		// 表现为"配置里有 forwarding、nft 里没有"，此时仍需 reload。
+		if !fw4RunningStale(want) {
+			return nil
+		}
+	} else {
+		lines = append(lines, "commit firewall")
+		cmd := exec.Command("uci", "-q", "batch")
+		cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("写入 fw4 配置失败: %v: %s", err, strings.TrimSpace(stderr.String()))
+		}
 	}
 	// reload 必须同步完成，否则紧随其后的客户端会短暂不可达
 	reload := exec.Command("/etc/init.d/firewall", "reload")
@@ -192,6 +196,28 @@ func syncOpenWRT(cfg *store.Config) error {
 		return fmt.Errorf("fw4 reload 失败: %v: %s", err, strings.TrimSpace(rerr.String()))
 	}
 	return nil
+}
+
+// fw4RunningStale 检查运行中的 fw4 是否缺少期望的 zone 转发链。
+// 只做判断不修改配置；fw4 未运行时返回 false，避免反复触发 reload。
+func fw4RunningStale(want map[string]map[string]string) bool {
+	nft := Path()
+	if nft == "" {
+		return false
+	}
+	if err := exec.Command(nft, "list", "table", "inet", "fw4").Run(); err != nil {
+		return false
+	}
+	for _, opts := range want {
+		if opts["type"] != "zone" {
+			continue
+		}
+		chain := "forward_" + opts["name"]
+		if err := exec.Command(nft, "list", "chain", "inet", "fw4", chain).Run(); err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // GenerateOpenWRT 在 OpenWrt 下只保留 fw4 不负责的部分：

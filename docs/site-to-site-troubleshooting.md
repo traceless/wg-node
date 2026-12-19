@@ -130,6 +130,7 @@ uci show firewall | grep forwarding -A2
 | 握手正常，服务端 ping 对端**隧道地址**就不通 | 对端 zone `input REJECT`；或对端 `AllowedIPs` 缺 `10.8.0.0/24` | L4 / L3 判定后修 |
 | 对端能访问服务端，服务端不能访问对端 | 对端 `AllowedIPs` 缺隧道网段（入站被过滤） | 补 `10.8.0.0/24` |
 | 服务端能 ping 通对端路由器，不能访问对端 LAN 主机 | 缺 `wg_zone → lan` 转发 | 补 forwarding |
+| `uci` 里有 `wg_node_*` 段，但 `nft` 里没有对应链，LAN 不通 | 运行态 fw4 落后于 uci（快照恢复、手工刷新 nft） | `/etc/init.d/firewall reload`，wg-node 对账也会自动重载 |
 | 能 ping 通对端旁路由，ping 不通同网段主路由 | 上游缺少 `10.8.0.0/24` 回程路由 | 静态路由或对端 SNAT |
 | 改完配置瞬间全断，几十秒后恢复 | 修改设备端触发 `ifup wg1` 重建实例 | 等重握手，勿在瞬态下判断 |
 | 首次 ping 丢包，之后 0% | 握手 / 邻居学习瞬态 | 用 `ping -c 10` 复测 |
