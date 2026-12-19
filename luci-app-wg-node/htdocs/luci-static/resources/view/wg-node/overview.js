@@ -123,18 +123,13 @@ return view.extend({
 		const parts = splitListen(sec.listen || (config.server && config.server.listen) || DEFAULT_LISTEN);
 
 		const statusBadge = E('span', {}, [ badge(_('检测中'), 'gray') ]);
-		const autostartBadge = E('span', {}, [ badge(_('检测中'), 'gray') ]);
 		const listenNode = E('span', {}, [ joinListen(parts.host, parts.port) ]);
 
 		const refreshStatus = function() {
-			return Promise.all([
-				fs.exec(INIT, [ 'running' ]).then(function(res) {
-					return execOk(res);
-				}).catch(function() { return false; }),
-				statOk('/etc/rc.d/S95wg-node')
-			]).then(function(r) {
-				statusBadge.replaceChildren(badge(r[0] ? _('运行中') : _('已停止'), r[0] ? 'green' : 'red'));
-				autostartBadge.replaceChildren(badge(r[1] ? _('已启用') : _('未启用'), r[1] ? 'green' : 'gray'));
+			return fs.exec(INIT, [ 'running' ]).then(function(res) {
+				return execOk(res);
+			}).catch(function() { return false; }).then(function(running) {
+				statusBadge.replaceChildren(badge(running ? _('运行中') : _('已停止'), running ? 'green' : 'red'));
 			});
 		};
 
@@ -142,18 +137,30 @@ return view.extend({
 			ui.addNotification(null, E('p', {}, [ msg ]), type || 'info');
 		};
 
-		// 执行 start/stop/restart/enable/disable，完成后刷新状态。
+		// 启动 = 开机自启 + 启动；禁用 = 取消开机自启 + 停止；重启保持自启状态。
 		const action = function(name, title) {
-			return fs.exec(INIT, [ name ]).then(function(res) {
-				if (!execOk(res))
-					throw new Error(execErr(res));
+			let steps = [ name ];
+			if (name === 'start')
+				steps = [ 'enable', 'start' ];
+			else if (name === 'disable')
+				steps = [ 'disable', 'stop' ];
+
+			let p = Promise.resolve();
+			steps.forEach(function(step) {
+				p = p.then(function() {
+					return fs.exec(INIT, [ step ]).then(function(res) {
+						if (!execOk(res))
+							throw new Error(execErr(res));
+					});
+				});
+			});
+
+			return p.then(function() {
 				notify(title + _('成功'), 'success');
 			}).catch(function(e) {
 				notify(title + _('失败：') + (e.message || e), 'danger');
 			}).then(refreshStatus).then(function() {
-				// 启停后立即刷新日志，便于看到新写入的行
-				if (name === 'start' || name === 'stop' || name === 'restart')
-					return refreshLog();
+				return refreshLog();
 			});
 		};
 
@@ -172,13 +179,9 @@ return view.extend({
 		const statusSection = E('div', { class: 'cbi-map' }, [
 			row(_('服务操作'), E('div', {}, [
 				btn(_('启动'), 'start'),
-				btn(_('停止'), 'stop', 'reset'),
+				btn(_('禁用'), 'disable', 'reset'),
 				btn(_('重启'), 'restart')
-			])),
-			row(_('开机自启'), E('div', {}, [
-				btn(_('启用'), 'enable'),
-				btn(_('禁用'), 'disable', 'reset')
-			]), _('禁用后开机不会自动启动 wg-node，但不影响当前运行状态。'))
+			]), _('启动会同时设置开机自启；禁用会停止服务并取消开机自启。'))
 		]);
 
 		// ---- 监听地址与端口 ----
@@ -359,14 +362,14 @@ return view.extend({
 			])
 		]);
 
-		// ---- 依赖自检 ----
-		const depBadge = function(ok, name) {
-			return E('div', { class: 'cbi-value' }, [
-				E('label', { class: 'cbi-value-title' }, [ name ]),
-				E('div', { class: 'cbi-value-field' }, [ ok ? badge(_('正常'), 'green') : badge(_('缺失'), 'red') ])
+		// ---- 依赖自检：并入顶部状态区 ----
+		const depLine = E('span', {}, [ _('检测中…') ]);
+
+		const depItem = function(ok, name) {
+			return E('span', { style: 'color:' + (ok ? '#2e7d32' : '#c62828') }, [
+				name + (ok ? _(' 正常') : _(' 缺失'))
 			]);
 		};
-		const depBox = E('div', {}, [ E('em', {}, [ _('检测中…') ]) ]);
 
 		const refreshDeps = function() {
 			return Promise.all([
@@ -374,23 +377,13 @@ return view.extend({
 				statOk('/sys/module/wireguard'),
 				statOk('/sbin/fw4')
 			]).then(function(r) {
-				depBox.replaceChildren(
-					depBadge(r[0], 'nftables'),
-					depBadge(r[1], 'WireGuard'),
-					depBadge(r[2], 'fw4')
+				depLine.replaceChildren(
+					depItem(r[0], 'nftables'), ' · ',
+					depItem(r[1], 'WireGuard'), ' · ',
+					depItem(r[2], 'fw4')
 				);
 			});
 		};
-
-		const depSection = E('div', { class: 'cbi-map' }, [
-			depBox,
-			E('div', { class: 'cbi-page-actions' }, [
-				E('button', {
-					class: 'btn cbi-button',
-					click: ui.createHandlerFn(self, refreshDeps)
-				}, [ _('重新检测') ])
-			])
-		]);
 
 		// ---- 服务日志 ----
 		const logBox = E('pre', {
@@ -444,15 +437,17 @@ return view.extend({
 		poll.add(function() {
 			if (document.hidden)
 				return Promise.resolve();
-			return refreshStatus();
+			return Promise.all([ refreshStatus(), refreshDeps() ]);
 		}, 10);
 
 		return E('div', {}, [
 			E('h2', {}, [ 'wg-node' ]),
-			E('p', { style: 'color: var(--text-color, var(--bs-secondary-color, #666)); margin-bottom: 4px' }, [
+			E('p', { style: 'color: var(--text-color, var(--bs-secondary-color, #666)); margin-bottom: 2px' }, [
 				_('当前状态：'), statusBadge,
-				' · ', _('开机自启：'), autostartBadge,
 				' · ', _('监听：'), listenNode
+			]),
+			E('p', { style: 'color: var(--text-color, var(--bs-secondary-color, #666)); margin-bottom: 4px' }, [
+				_('依赖：'), depLine
 			]),
 			E('h3', {}, [ _('服务控制') ]),
 			statusSection,
@@ -461,8 +456,6 @@ return view.extend({
 			panelSection,
 			E('h3', {}, [ _('实例') ]),
 			instanceSection,
-			E('h3', {}, [ _('依赖自检') ]),
-			depSection,
 			E('h3', {}, [ _('服务日志') ]),
 			logSection
 		]);

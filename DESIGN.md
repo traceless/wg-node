@@ -332,10 +332,10 @@ make package/luci-app-wg-node/compile V=s
 
 | 区域 | 能力 |
 |---|---|
-| 服务状态 | 运行状态（`init running`）、开机自启（`/etc/rc.d/S95wg-node`）、启动/停止/重启、启用/禁用（仅控制开机自启，禁用不会停止当前服务），10 秒轮询 |
+| 服务状态 | 运行状态（`init running`）、启动/禁用/重启（启动 = 开启自启并启动；禁用 = 停止并取消自启；重启保持自启状态），10 秒轮询 |
 | 服务配置 | UCI `wg-node.main.listen`（地址 + 端口，默认 `0.0.0.0:7099`），保存后 `uci commit` 并重启服务；下方生成 `http(s)://<当前主机>:<端口>/#token=<访问令牌>` 的免密跳转链接，支持一键打开与复制 |
 | 实例概览 | 解析 `/etc/wg-node/config.json`，展示名称/角色/启用/端口/客户端数，并用 `luci-rpc getNetworkDevices` 判断接口是否已创建 |
-| 依赖自检 | `nft`、WireGuard 内核模块、`fw4` 三项目检 |
+| 依赖自检 | 顶部状态行下方显示 `nftables`、`WireGuard`、`fw4` 是否正常，随 10 秒轮询刷新 |
 | 服务日志 | 通过 ubus `log.read` 过滤 `wg-node` 关键字，固定高度滚动框，启停后自动刷新 |
 
 监听地址在 init 脚本中通过 `config_load wg-node` 读取，以 `-listen` 参数覆盖
