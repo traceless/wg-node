@@ -294,18 +294,29 @@ table inet wg_node {
 
 ### 8.1 OpenWrt 打包与安装
 
+仓库根目录的 `openwrt/` 就是一个标准 feed 包目录（`openwrt/Makefile` + `files/`），
+由 OpenWrt 的 golang 工具链在固件树内直接编译，不再预置二进制。
+
 ```sh
-# 1) 交叉编译（默认 arm64，产物在 packaging/openwrt/files/usr/bin/）
-./packaging/openwrt/build.sh arm64
+# 1) 固件树的 feeds.conf.default 增加
+src-git wg-node https://github.com/traceless/wg-node.git;master
 
-# 2) 放入固件树编译成 apk/ipk
-cp -r packaging/openwrt <buildroot>/package/wg-node
-cd <buildroot> && make package/wg-node/compile V=s
+# 2) 拉取并安装到 package/feeds
+cd <buildroot>
+./scripts/feeds update wg-node
+./scripts/feeds install wg-node
 
-# 3) 安装后启用
+# 3) 编译成 apk/ipk（Go 源码取自 feeds/wg-node）
+make package/wg-node/compile V=s
+
+# 4) 安装后启用
 /etc/init.d/wg-node enable
 /etc/init.d/wg-node start
 ```
+
+`openwrt/Makefile` 通过 `WG_SRC=$(TOPDIR)/feeds/wg-node` 读取源码，因此包**不能**
+单独拷贝到 `package/` 下编译；本地迭代时改完代码执行 `./scripts/feeds update -i wg-node`
+或重新 `feeds install` 即可。
 
 - 安装内容：`/usr/bin/wg-node`、`/etc/init.d/wg-node`（procd，`respawn 3600 5 5`）、`/etc/hotplug.d/iface/90-wg-node`、空目录 `/etc/wg-node/`
 - 依赖：`kmod-wireguard`、`nftables`、`kmod-nf-nat`、`kmod-nf-conntrack`

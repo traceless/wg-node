@@ -3,10 +3,23 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=wg-node
 PKG_VERSION:=0.6.4
 PKG_RELEASE:=1
+
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=traceless
 
+PKG_BUILD_DEPENDS:=golang/host
+PKG_BUILD_PARALLEL:=1
+PKG_BUILD_FLAGS:=no-mips16
+
+# 包与 Go 源码同仓：直接从 feed 检出目录取源码，避免二次 clone 与 SHA 钉死。
+# 本包只能作为 feed（feeds/wg-node）使用，不能单独拷贝到 package/ 下。
+WG_SRC:=$(TOPDIR)/feeds/wg-node
+
+GO_PKG:=github.com/traceless/wg-node
+GO_PKG_BUILD_PKG:=./cmd/wg-node
+
 include $(INCLUDE_DIR)/package.mk
+include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
 
 define Package/wg-node
   SECTION:=net
@@ -22,16 +35,16 @@ define Package/wg-node/description
 endef
 
 define Build/Prepare
+	rm -rf $(PKG_BUILD_DIR)
 	mkdir -p $(PKG_BUILD_DIR)
-endef
-
-define Build/Compile
-	# 二进制由 packaging/openwrt/build.sh 预先交叉编译到 files/usr/bin/wg-node
+	$(CP) $(WG_SRC)/cmd $(PKG_BUILD_DIR)/
+	$(CP) $(WG_SRC)/internal $(PKG_BUILD_DIR)/
+	$(CP) $(WG_SRC)/web $(PKG_BUILD_DIR)/
+	$(CP) $(WG_SRC)/go.mod $(WG_SRC)/go.sum $(PKG_BUILD_DIR)/
 endef
 
 define Package/wg-node/install
-	$(INSTALL_DIR) $(1)/usr/bin
-	$(INSTALL_BIN) ./files/usr/bin/wg-node $(1)/usr/bin/wg-node
+	$(call GoPackage/Package/Install/Bin,$(1))
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/etc/init.d/wg-node $(1)/etc/init.d/wg-node
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
