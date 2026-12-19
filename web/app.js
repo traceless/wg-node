@@ -27,18 +27,16 @@ export function go(hash) {
 }
 
 function navLink(label, hash, active) {
-	return el('li', { class: 'nav-item' }, [
-		el('a', {
-			class: 'nav-link' + (active ? ' active' : ''),
-			href: hash,
-			onclick: (e) => { e.preventDefault(); go(hash); },
-		}, [label]),
-	]);
+	return el('a', {
+		class: 'wgn-tab' + (active ? ' active' : ''),
+		href: hash,
+		onclick: (e) => { e.preventDefault(); go(hash); },
+	}, [label]);
 }
 
 function header(active) {
 	const themeBtn = el('button', {
-		class: 'btn btn-ghost-secondary btn-icon',
+		class: 'btn btn-sm btn-ghost-secondary',
 		title: t('切换主题', 'Toggle theme'),
 		onclick: () => {
 			state.theme = state.theme === 'dark' ? 'light' : 'dark';
@@ -48,7 +46,7 @@ function header(active) {
 	}, [state.theme === 'dark' ? '☀' : '☾']);
 
 	const logout = el('a', {
-		class: 'nav-link',
+		class: 'btn btn-sm btn-ghost-secondary',
 		href: '#',
 		onclick: async (e) => {
 			e.preventDefault();
@@ -58,18 +56,19 @@ function header(active) {
 		},
 	}, [t('退出', 'Sign out')]);
 
-	return el('header', { class: 'navbar navbar-expand-md d-print-none' }, [
+	return el('div', { class: 'wgn-header' }, [
 		el('div', { class: 'container-xl wgn-container' }, [
-			el('div', { class: 'navbar-brand wgn-brand' }, ['wg-node']),
-			el('div', { class: 'navbar-nav flex-row order-md-last align-items-center' }, [
-				el('div', { class: 'nav-item' }, [themeBtn]),
-				el('div', { class: 'nav-item ms-2' }, [logout]),
+			el('div', { class: 'wgn-header-top' }, [
+				el('a', {
+					class: 'wgn-brand',
+					href: '#/overview',
+					onclick: (e) => { e.preventDefault(); go('#/overview'); },
+				}, ['wg-node']),
+				el('div', { class: 'wgn-header-actions' }, [themeBtn, logout]),
 			]),
-			el('div', { class: 'navbar-collapse' }, [
-				el('ul', { class: 'navbar-nav wgn-nav' }, [
-					navLink(t('实例', 'Instances'), '#/overview', active === 'overview'),
-					navLink(t('系统', 'System'), '#/system', active === 'system'),
-				]),
+			el('nav', { class: 'wgn-tabs' }, [
+				navLink(t('实例', 'Instances'), '#/overview', active === 'overview'),
+				navLink(t('系统', 'System'), '#/system', active === 'system'),
 			]),
 		]),
 	]);

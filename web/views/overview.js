@@ -1,4 +1,4 @@
-import { card, badge, modal, field, toast, el } from '../ui.js';
+import { card, badge, modal, field, toast, el, pageHeader } from '../ui.js';
 
 function statusBadge(inst, t) {
 	return inst.enabled
@@ -202,7 +202,7 @@ function newInstanceModal(ctx) {
 			cVia,
 			el('span', { class: 'form-check-label' }, [t('LAN 经隧道出网（自动 SNAT）', 'Route LAN through tunnel (auto SNAT)')]),
 		]),
-		el('div', { class: 'form-hint' }, [t('入方向需在上级节点把本机内网网段加入本 peer 的 AllowedIPs；出方向会自动检测本机 LAN 网段并做 SNAT。', 'Inbound requires adding this LAN subnet upstream; outbound auto-detects LAN subnets and applies SNAT.')]),
+		el('div', { class: 'form-hint' }, [t('入方向需在上级节点把本机内网网段加入本 peer 的 AllowedIPs；出方向会自动检测本机 LAN 网段并做 SNAT。是否走隧道由 AllowedIPs 决定，本开关只影响源地址是否改写。', 'Inbound requires adding this LAN subnet upstream; outbound auto-detects LAN subnets and applies SNAT. Whether traffic enters the tunnel is decided by AllowedIPs; this switch only rewrites the source address.')]),
 	]);
 
 	role.addEventListener('change', () => {
@@ -271,17 +271,13 @@ function newInstanceModal(ctx) {
 export default async function overviewView(ctx) {
 	const { api, t } = ctx;
 	const { instances = [] } = await api.get('/instances');
-	const head = el('div', { class: 'page-header mb-3' }, [
-		el('div', { class: 'row align-items-center' }, [
-			el('div', { class: 'col' }, [el('h2', { class: 'page-title m-0' }, [t('实例', 'Instances')])]),
-			el('div', { class: 'col-auto' }, [
-				el('div', { class: 'btn-list' }, [
-					el('button', { class: 'btn btn-outline-secondary', onclick: () => importModal(ctx) }, [t('导入配置', 'Import config')]),
-					el('button', { class: 'btn btn-primary', onclick: () => newInstanceModal(ctx) }, [t('新建实例', 'New instance')]),
-				]),
-			]),
-		]),
-	]);
+	const head = pageHeader({
+		title: t('实例', 'Instances'),
+		actions: [
+			el('button', { class: 'btn btn-outline-secondary', onclick: () => importModal(ctx) }, [t('导入配置', 'Import config')]),
+			el('button', { class: 'btn btn-primary', onclick: () => newInstanceModal(ctx) }, [t('新建实例', 'New instance')]),
+		],
+	});
 	if (!instances.length) {
 		return el('div', {}, [head, card({ body: el('div', { class: 'wgn-empty' }, [t('还没有实例，点击右上角新建。', 'No instances yet.')]) })]);
 	}

@@ -1,5 +1,16 @@
 :root {
 	--wgn-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--wgn-tabs-bg: rgba(32, 107, 196, .07);
+	--wgn-tab-fg: #4b5b76;
+	--wgn-tab-fg-hover: #10233f;
+	--wgn-tab-hover: rgba(32, 107, 196, .12);
+}
+
+[data-bs-theme="dark"] {
+	--wgn-tabs-bg: rgba(255, 255, 255, .06);
+	--wgn-tab-fg: #9fb0c9;
+	--wgn-tab-fg-hover: #e6ecf5;
+	--wgn-tab-hover: rgba(255, 255, 255, .12);
 }
 
 body {
@@ -91,8 +102,80 @@ body {
 	color: var(--tblr-secondary-color);
 }
 
-.wgn-nav .nav-link {
-	cursor: pointer;
+/* 顶部导航：分组式 tab，始终可见（不依赖 navbar 折叠） */
+.wgn-header {
+	position: sticky;
+	top: 0;
+	z-index: 1030;
+	background: var(--tblr-bg-surface, #fff);
+	border-bottom: 1px solid var(--tblr-border-color, rgba(0, 0, 0, .08));
+}
+
+.wgn-header-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: .75rem;
+	padding: .7rem 0 .5rem;
+}
+
+.wgn-header-actions {
+	display: flex;
+	align-items: center;
+	gap: .4rem;
+}
+
+.wgn-brand {
+	font-weight: 700;
+	color: inherit;
+	text-decoration: none;
+}
+
+.wgn-brand:hover {
+	color: inherit;
+}
+
+.wgn-tabs {
+	display: flex;
+	gap: .25rem;
+	padding: .3rem;
+	margin-bottom: .7rem;
+	border-radius: .6rem;
+	background: var(--wgn-tabs-bg);
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.wgn-tabs::-webkit-scrollbar {
+	display: none;
+}
+
+.wgn-tab {
+	padding: .45rem 1.1rem;
+	border-radius: .45rem;
+	font-weight: 600;
+	font-size: .9375rem;
+	color: var(--wgn-tab-fg);
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.wgn-tab:hover {
+	background: var(--wgn-tab-hover);
+	color: var(--wgn-tab-fg-hover);
+}
+
+.wgn-tab.active,
+.wgn-tab.active:hover {
+	background: var(--tblr-primary, #206bc4);
+	color: #fff;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+}
+
+.wgn-back {
+	padding-inline: .55rem;
+	font-size: 1rem;
+	line-height: 1.2;
 }
 
 @media (max-width: 575.98px) {

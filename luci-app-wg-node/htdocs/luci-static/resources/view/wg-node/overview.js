@@ -386,7 +386,9 @@ return view.extend({
 
 		const refreshLog = function() {
 			return callLogRead(1000, false, true).then(function(res) {
-				const lines = (res.log || []).map(logText).filter(function(l) {
+				// rpc.declare 的 expect 会把同名 key 解包，这里 res 直接就是数组。
+				const all = Array.isArray(res) ? res : ((res && res.log) || []);
+				const lines = all.map(logText).filter(function(l) {
 					return l.indexOf('wg-node') >= 0;
 				}).slice(-200);
 
@@ -408,10 +410,24 @@ return view.extend({
 			])
 		]);
 
+		// 版本号：取 wg-node -version 输出，以小字灰体跟在标题后。
+		const versionNode = E('span', {
+			style: 'font-size: 12px; font-weight: 400; color: #888; margin-left: 8px'
+		}, [ '' ]);
+
+		const refreshVersion = function() {
+			return fs.exec(CLI, [ '-version' ]).then(function(res) {
+				const m = /wg-node\s+(\S+)/.exec((res.stdout || '') + ' ' + (res.stderr || ''));
+				if (m)
+					versionNode.textContent = 'v' + m[1];
+			}).catch(function() { });
+		};
+
 		refreshStatus();
 		refreshInstances();
 		refreshDeps();
 		refreshLog();
+		refreshVersion();
 
 		poll.add(function() {
 			if (document.hidden)
@@ -420,7 +436,7 @@ return view.extend({
 		}, 10);
 
 		return E('div', {}, [
-			E('h2', {}, [ 'wg-node' ]),
+			E('h2', {}, [ 'wg-node', versionNode ]),
 			E('p', { style: 'color: var(--text-color, var(--bs-secondary-color, #666)); margin-bottom: 2px' }, [
 				_('当前状态：'), statusBadge,
 				' · ', _('监听：'), listenNode

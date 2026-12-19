@@ -1,4 +1,4 @@
-import { card, field, modal, toast, el } from '../ui.js';
+import { card, field, modal, toast, el, pageHeader } from '../ui.js';
 
 function switchRow(input, label, hint) {
 	return el('div', { class: 'mb-3' }, [
@@ -32,11 +32,8 @@ export default async function settingsView(ctx) {
 		cUpstream.checked = !!inst.allow_upstream;
 		const cLanVia = el('input', { class: 'form-check-input', type: 'checkbox' });
 		cLanVia.checked = !!inst.lan_via_tunnel;
-		const cSnat = el('input', { class: 'form-check-input', type: 'checkbox' });
-		cSnat.checked = !!inst.lan_snat;
 		const cSubnets = el('input', { class: 'form-control wgn-mono', value: (inst.lan_subnets || []).join(', '), placeholder: '192.168.5.0/24' });
 		const lanExtra = el('div', { style: cLanVia.checked ? '' : 'display:none' }, [
-			switchRow(cSnat, t('自动 SNAT', 'Automatic SNAT'), t('把 LAN 源地址改写为隧道地址，上级节点无需知道本机网段', 'Rewrite LAN source to the tunnel address; no upstream config needed')),
 			field(t('本机 LAN 网段', 'Local LAN subnets'), cSubnets, t('逗号分隔；留空自动检测 br-lan 等接口', 'Comma separated; auto-detected when empty')),
 		]);
 		cLanVia.addEventListener('change', () => {
@@ -51,7 +48,7 @@ export default async function settingsView(ctx) {
 					enabled: cEnabled.checked,
 					allow_upstream: cUpstream.checked,
 					lan_via_tunnel: cLanVia.checked,
-					lan_snat: cSnat.checked,
+					lan_snat: cLanVia.checked,
 					lan_subnets: cSubnets.value.split(',').map(x => x.trim()).filter(Boolean),
 					address4: cAddr.value.trim(),
 					mtu: Number(cMtu.value.trim()) || 0,
@@ -86,8 +83,12 @@ export default async function settingsView(ctx) {
 		});
 
 		return el('div', {}, [
+			pageHeader({
+				title: t('实例设置', 'Instance settings') + ' · ' + name,
+				back: { label: t('返回', 'Back'), onclick: () => go('#/overview') },
+			}),
 			card({
-				title: t('客户端节点', 'Client node') + ' · ' + name,
+				title: t('客户端节点', 'Client node'),
 				subtitle: t('路由模式：', 'Route mode: ') + (p.route_mode === 'default' ? t('全局接管', 'All traffic') : t('按 AllowedIPs 分流', 'Split by AllowedIPs')),
 				body: [
 					switchRow(cEnabled, t('启用', 'Enabled')),
@@ -100,7 +101,7 @@ export default async function settingsView(ctx) {
 					field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('包含 0.0.0.0/0 时自动配置 fwmark 策略路由', 'Includes 0.0.0.0/0 enables policy routing')),
 					field(t('保活间隔', 'Keepalive'), cKa),
 					switchRow(cUpstream, t('允许上级访问本机内网', 'Allow upstream to reach this LAN'), t('入方向：还需在上级节点把本机内网网段加入本 peer 的 AllowedIPs', 'Inbound: also add this LAN subnet to this peer upstream')),
-					switchRow(cLanVia, t('LAN 经隧道出网', 'Route LAN through tunnel'), t('接管本机 LAN 的默认路由，关闭时 LAN 设备继续走本地出口；访问对端网段不受此开关影响', 'Take over the LAN default route; when off, LAN devices keep using the local uplink. Reaching remote subnets is unaffected')),
+					switchRow(cLanVia, t('LAN 经隧道出网（自动 SNAT）', 'Route LAN through tunnel (auto SNAT)'), t('经隧道转发的 LAN 流量自动做 SNAT，源地址改写为隧道地址，上级节点无需知道本机网段；是否走隧道由 AllowedIPs 决定，访问对端网段不受本开关影响', 'LAN traffic through the tunnel is SNAT\'ed to the tunnel address; no upstream config needed. Whether traffic enters the tunnel is decided by AllowedIPs; reaching remote subnets is unaffected')),
 					lanExtra,
 					saveBtn,
 				],
@@ -183,8 +184,7 @@ export default async function settingsView(ctx) {
 	}
 
 	const basic = card({
-		title: t('服务器设置', 'Server settings') + ' · ' + name,
-		actions: el('button', { class: 'btn btn-sm btn-outline-secondary', onclick: () => go('#/overview') }, [t('返回', 'Back')]),
+		title: inst.role === 'client' ? t('客户端设置', 'Client settings') : t('服务器设置', 'Server settings'),
 		body: [
 			switchRow(enabled, t('启用实例', 'Enabled')),
 			el('div', { class: 'row' }, [
@@ -282,5 +282,11 @@ export default async function settingsView(ctx) {
 		],
 	});
 
-	return el('div', {}, [basic, backupCard, danger]);
+	return el('div', {}, [
+		pageHeader({
+			title: t('实例设置', 'Instance settings') + ' · ' + name,
+			back: { label: t('返回', 'Back'), onclick: () => go('#/overview') },
+		}),
+		basic, backupCard, danger,
+	]);
 }

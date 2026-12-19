@@ -1,4 +1,4 @@
-import { card, table, badge, field, toast, el } from '../ui.js';
+import { card, table, badge, field, toast, el, pageHeader } from '../ui.js';
 
 export default async function systemView(ctx) {
 	const { api, t } = ctx;
@@ -83,10 +83,14 @@ export default async function systemView(ctx) {
 		body: [issuesBox],
 	});
 
-	const oldPass = el('input', { class: 'form-control', type: 'password', autocomplete: 'current-password' });
-	const newPass = el('input', { class: 'form-control', type: 'password', autocomplete: 'new-password' });
+	const oldPass = el('input', { class: 'form-control', type: 'password', autocomplete: 'current-password', maxlength: '128' });
+	const newPass = el('input', { class: 'form-control', type: 'password', autocomplete: 'new-password', maxlength: '128' });
 	const btn = el('button', { class: 'btn btn-primary' }, [t('修改口令', 'Change password')]);
 	btn.addEventListener('click', async () => {
+		if (newPass.value.length < 8 || newPass.value.length > 128) {
+			toast(t('新口令长度需为 8-128 位', 'New password must be 8-128 characters'), 'danger');
+			return;
+		}
 		btn.disabled = true;
 		try {
 			await api.post('/password', { old: oldPass.value, new: newPass.value });
@@ -106,7 +110,7 @@ export default async function systemView(ctx) {
 		body: [
 			el('div', { class: 'row' }, [
 				el('div', { class: 'col-md-6' }, [field(t('原口令', 'Current password'), oldPass)]),
-				el('div', { class: 'col-md-6' }, [field(t('新口令', 'New password'), newPass, t('至少 6 位', 'At least 6 characters'))]),
+				el('div', { class: 'col-md-6' }, [field(t('新口令', 'New password'), newPass, t('8-128 位', '8-128 characters'))]),
 			]),
 			btn,
 		],
@@ -122,5 +126,8 @@ export default async function systemView(ctx) {
 		]),
 	});
 
-	return el('div', {}, [info, checkCard, passCard, help]);
+	return el('div', {}, [
+		pageHeader({ title: t('系统', 'System') }),
+		info, checkCard, passCard, help,
+	]);
 }

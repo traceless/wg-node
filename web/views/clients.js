@@ -1,4 +1,4 @@
-import { card, table, badge, modal, field, toast, el, copyText } from '../ui.js';
+import { card, table, badge, modal, field, toast, el, copyText, pageHeader } from '../ui.js';
 
 function fmtBytes(n) {
 	n = Number(n) || 0;
@@ -282,16 +282,12 @@ export default async function clientsView(ctx) {
 	ctx.setCleanup(() => clearInterval(timer));
 
 	return el('div', {}, [
-		el('div', { class: 'd-flex justify-content-between align-items-center mb-3' }, [
-			el('div', {}, [
-				el('h2', { class: 'm-0' }, [t('设备端', 'Devices') + ' · ' + name]),
-				el('div', { class: 'text-secondary small' }, [(inst.address4 || '') + (inst.endpoint ? ' · ' + inst.endpoint : '')]),
-			]),
-			el('div', {}, [
-				el('button', { class: 'btn btn-outline-secondary me-2', onclick: () => go('#/overview') }, [t('返回', 'Back')]),
-				el('button', { class: 'btn btn-primary', onclick: add }, [t('添加设备端', 'Add device')]),
-			]),
-		]),
+		pageHeader({
+			title: t('设备端', 'Devices') + ' · ' + name,
+			subtitle: (inst.address4 || '') + (inst.endpoint ? ' · ' + inst.endpoint : ''),
+			back: { label: t('返回', 'Back'), onclick: () => go('#/overview') },
+			actions: [el('button', { class: 'btn btn-primary', onclick: add }, [t('添加设备端', 'Add device')])],
+		}),
 		card({ body: tableBox }),
 	]);
 }

@@ -32,6 +32,25 @@ export function card({ title, subtitle, actions, body, footer, class: cls }) {
 	]);
 }
 
+// pageHeader 统一页面头部：左侧返回 + 标题，右侧操作按钮。
+export function pageHeader({ title, subtitle, actions, back }) {
+	return el('div', { class: 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-3' }, [
+		el('div', { class: 'd-flex align-items-center gap-2' }, [
+			back ? el('button', {
+				class: 'btn btn-sm btn-outline-secondary wgn-back',
+				title: back.label,
+				'aria-label': back.label,
+				onclick: back.onclick,
+			}, ['←']) : null,
+			el('div', {}, [
+				el('h2', { class: 'm-0' }, [title]),
+				subtitle ? el('div', { class: 'text-secondary small mt-1' }, [subtitle]) : null,
+			]),
+		]),
+		actions ? el('div', { class: 'btn-list' }, [].concat(actions)) : null,
+	]);
+}
+
 export function table(headers, rows) {
 	return el('div', { class: 'table-responsive' }, [
 		el('table', { class: 'table table-vcenter card-table table-sm' }, [
