@@ -1,0 +1,13 @@
+{
+	"admin/network/wg-node": {
+		"title": "wg-node",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "wg-node/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-wg-node" ]
+		}
+	}
+}

@@ -22,6 +22,7 @@ export const api = {
 	put: (p, b) => req('PUT', p, b),
 	del: p => req('DELETE', p),
 	login: (user, password) => req('POST', '/login', { user, password }),
+	loginToken: token => req('POST', '/login/token', { token }),
 	logout: () => req('POST', '/logout'),
 	session: () => req('GET', '/session'),
 };

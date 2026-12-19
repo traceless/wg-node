@@ -130,4 +130,22 @@ async function render() {
 }
 
 window.addEventListener('hashchange', render);
-render();
+
+// bootstrap 处理 #token=<访问令牌> 免密登录：fragment 不会进入服务端日志，
+// 换取会话后立即从地址栏抹掉，避免被复制或留存在历史记录中。
+async function bootstrap() {
+	const m = /^#token=([^&]+)/.exec(location.hash || '');
+	if (!m) {
+		render();
+		return;
+	}
+	const token = decodeURIComponent(m[1]);
+	history.replaceState(null, '', location.pathname + location.search);
+	try {
+		const s = await api.loginToken(token);
+		state.user = s.user;
+	} catch (e) { /* 令牌无效时退回登录页 */ }
+	render();
+}
+
+bootstrap();

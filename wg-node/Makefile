@@ -43,8 +43,15 @@ define Build/Prepare
 	$(CP) $(WG_SRC)/go.mod $(WG_SRC)/go.sum $(PKG_BUILD_DIR)/
 endef
 
+define Package/wg-node/conffiles
+/etc/config/wg-node
+/etc/wg-node/config.json
+endef
+
 define Package/wg-node/install
 	$(call GoPackage/Package/Install/Bin,$(1))
+	$(INSTALL_DIR) $(1)/etc/config
+	$(INSTALL_CONF) ./files/etc/config/wg-node $(1)/etc/config/wg-node
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/etc/init.d/wg-node $(1)/etc/init.d/wg-node
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface

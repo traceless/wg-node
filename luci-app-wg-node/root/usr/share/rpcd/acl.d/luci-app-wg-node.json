@@ -1,0 +1,27 @@
+{
+	"luci-app-wg-node": {
+		"description": "Grant access to wg-node management",
+		"read": {
+			"uci": [ "wg-node" ],
+			"file": {
+				"/etc/init.d/wg-node": [ "exec" ],
+				"/etc/rc.d/S95wg-node": [ "stat" ],
+				"/etc/wg-node/config.json": [ "read" ],
+				"/sys/class/net/*": [ "stat" ],
+				"/sys/module/wireguard": [ "stat" ],
+				"/usr/sbin/nft": [ "stat" ],
+				"/sbin/nft": [ "stat" ],
+				"/sbin/fw4": [ "stat" ]
+			},
+			"ubus": {
+				"log": [ "read" ]
+			}
+		},
+		"write": {
+			"uci": [ "wg-node" ],
+			"file": {
+				"/etc/init.d/wg-node": [ "exec" ]
+			}
+		}
+	}
+}

@@ -1,0 +1,2 @@
+config wg-node 'main'
+	option listen '0.0.0.0:7099'

@@ -294,8 +294,10 @@ table inet wg_node {
 
 ### 8.1 OpenWrt 打包与安装
 
-仓库根目录的 `wg-node/` 就是一个标准 feed 包目录（`wg-node/Makefile` + `files/`），
-由 OpenWrt 的 golang 工具链在固件树内直接编译，不再预置二进制。
+仓库根目录同时提供两个 feed 包目录，二者都从 `feeds/wgnode` 取源码/资源：
+
+- `wg-node/`：守护进程包（`Makefile` + `files/`），由 OpenWrt 的 golang 工具链在固件树内直接编译，不再预置二进制。
+- `luci-app-wg-node/`：LuCI 管理页面包（JS 视图，`LUCI_PKGARCH:=all`），依赖 `+wg-node`。
 
 ```sh
 # 1) 固件树的 feeds.conf.default 增加
@@ -304,10 +306,11 @@ src-git wgnode https://github.com/traceless/wg-node.git;master
 # 2) 拉取并安装到 package/feeds
 cd <buildroot>
 ./scripts/feeds update wgnode
-./scripts/feeds install wg-node
+./scripts/feeds install wg-node luci-app-wg-node
 
 # 3) 编译成 apk/ipk（Go 源码取自 feeds/wgnode）
 make package/wg-node/compile V=s
+make package/luci-app-wg-node/compile V=s
 
 # 4) 安装后启用
 /etc/init.d/wg-node enable
@@ -318,10 +321,40 @@ make package/wg-node/compile V=s
 单独拷贝到 `package/` 下编译；本地迭代时改完代码执行 `./scripts/feeds update -i wgnode`
 或重新 `feeds install` 即可。
 
-- 安装内容：`/usr/bin/wg-node`、`/etc/init.d/wg-node`（procd，`respawn 3600 5 5`）、`/etc/hotplug.d/iface/90-wg-node`、空目录 `/etc/wg-node/`
+- 安装内容（`wg-node`）：`/usr/bin/wg-node`、`/etc/init.d/wg-node`（procd，`respawn 3600 5 5`）、`/etc/config/wg-node`、`/etc/hotplug.d/iface/90-wg-node`、空目录 `/etc/wg-node/`
 - 依赖：`kmod-wireguard`、`nftables`、`kmod-nf-nat`、`kmod-nf-conntrack`
 - 首次启动使用默认管理口令 `123456`，登录后应立即修改；Web 端口 `7099`
 - 配置与备份在 `/etc/wg-node/`，随 sysupgrade 保留
+
+#### 8.1.1 LuCI 管理页面（luci-app-wg-node）
+
+页面位于「网络 → wg-node」，只做工程化集成，实例/客户端等业务操作仍在自带面板完成：
+
+| 区域 | 能力 |
+|---|---|
+| 服务状态 | 运行状态（`init running`）、开机自启（`/etc/rc.d/S95wg-node`）、启动/停止/重启/启用/禁用按钮，10 秒轮询 |
+| 监听设置 | UCI `wg-node.main.listen`（地址 + 端口，默认 `0.0.0.0:7099`），保存后 `uci commit` 并重启服务 |
+| 打开管理面板 | 生成 `http://<当前主机>:<端口>/#token=<访问令牌>`，支持一键打开与复制 |
+| 实例概览 | 解析 `/etc/wg-node/config.json`，展示名称/角色/启用/端口/客户端数，并用 `/sys/class/net/<name>` 判断接口是否已创建 |
+| 依赖自检 | `nft`、WireGuard 内核模块、`fw4` 三项目检 |
+| 服务日志 | 通过 ubus `log.read` 过滤 `wg-node` 关键字，可手动刷新 |
+
+监听地址在 init 脚本中通过 `config_load wg-node` 读取，以 `-listen` 参数覆盖
+`config.json` 里的 `server.listen`，因此 UCI 是 OpenWrt 上的唯一权威来源；直接改
+`config.json` 的 `server.listen` 仅在不使用 UCI 配置时生效。
+
+#### 8.1.2 携带令牌免密跳转
+
+面板支持 `#token=<server.token>` 片段自动登录：
+
+1. LuCI 页面读取 `config.json` 中的 `server.token`，拼出带 fragment 的跳转链接；
+2. 面板启动时解析 `location.hash`，调用 `POST /api/v1/login/token`（恒定时间比较令牌），
+   成功后种下与口令登录相同的 `wgn_session` Cookie；
+3. 立即用 `history.replaceState` 抹掉地址栏中的令牌，再进入正常渲染。
+
+令牌只经 URL fragment 传递，不会进入服务端访问日志；令牌本身仍等价于管理员凭据，
+页面已提示不要外传。日志与前端代码中均不打印令牌。
+
 
 ## 9. 安全
 
@@ -330,6 +363,8 @@ make package/wg-node/compile V=s
 - 可选 TLS：自签证书由工具生成（`/etc/wg-node/tls/`）。
 - 单管理员角色；写操作记审计日志。
 - 备份文件含私钥，导出时前端明确提示。
+- 访问令牌（`server.token`）等价于管理员凭据，仅用于脚本（Bearer）与 LuCI 免密跳转；
+  跳转走 URL fragment，服务端日志与前端代码都不打印令牌。
 
 ## 10. 资源预算
 

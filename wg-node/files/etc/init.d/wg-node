@@ -8,9 +8,20 @@ PROG=/usr/bin/wg-node
 CONF=/etc/wg-node/config.json
 
 start_service() {
+	local listen
+
+	# 监听地址由 UCI 控制，便于在 LuCI 与命令行统一调整；
+	# 未配置或为空时退回 config.json 里的默认值。
+	config_load wg-node
+	config_get listen main listen "0.0.0.0:7099"
+
 	mkdir -p /etc/wg-node
 	procd_open_instance
-	procd_set_param command "$PROG" -config "$CONF"
+	if [ -n "$listen" ]; then
+		procd_set_param command "$PROG" -config "$CONF" -listen "$listen"
+	else
+		procd_set_param command "$PROG" -config "$CONF"
+	fi
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1
@@ -18,5 +29,5 @@ start_service() {
 }
 
 service_triggers() {
-	procd_add_reload_trigger "network"
+	procd_add_reload_trigger "network" "wg-node"
 }

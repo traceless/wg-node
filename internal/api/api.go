@@ -33,6 +33,7 @@ func New(svc *core.Service, st *store.Store, token, version string) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/login", s.login)
+	mux.HandleFunc("/api/v1/login/token", s.loginToken)
 	mux.HandleFunc("/api/v1/logout", s.logout)
 	mux.HandleFunc("/api/v1/session", s.session)
 	mux.HandleFunc("/api/v1/password", s.requireAuth(s.changePassword))

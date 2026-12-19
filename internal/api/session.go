@@ -81,6 +81,34 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "bad_credentials", "用户名或口令错误")
 		return
 	}
+	s.issueSession(w)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": cfg.Server.Auth.User})
+}
+
+// loginToken 用访问令牌换取浏览器会话，供 LuCI 页面携带 token 免密跳转。
+// 令牌只出现在 URL fragment 中，不会进入服务端访问日志。
+func (s *Server) loginToken(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "方法不支持")
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
+		return
+	}
+	if !s.tokenValid(body.Token) {
+		writeErr(w, http.StatusUnauthorized, "bad_token", "访问令牌无效")
+		return
+	}
+	s.issueSession(w)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": s.st.Snapshot().Server.Auth.User})
+}
+
+// issueSession 创建会话并种下登录 Cookie。
+func (s *Server) issueSession(w http.ResponseWriter) {
 	id := s.sess.create()
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
@@ -90,7 +118,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   int(sessionTTL.Seconds()),
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": body.User})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +180,10 @@ func (s *Server) authorized(r *http.Request) bool {
 		return true
 	}
 	h := r.Header.Get("Authorization")
-	token := strings.TrimPrefix(h, "Bearer ")
+	return s.tokenValid(strings.TrimPrefix(h, "Bearer "))
+}
+
+// tokenValid 恒定时间比较访问令牌。
+func (s *Server) tokenValid(token string) bool {
 	return len(token) == len(s.token) && subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) == 1
 }
