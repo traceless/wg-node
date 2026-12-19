@@ -395,7 +395,11 @@ return view.extend({
 		// ---- 服务日志 ----
 		const logBox = E('pre', {
 			style: 'height: 18em; overflow: auto; white-space: pre-wrap; word-break: break-all; ' +
-				'font-size: 12px; background: #f5f5f5; border: 1px solid #ddd; border-radius: 4px; padding: 8px; margin: 0;'
+				'font-size: 12px; font-family: monospace; margin: 0; padding: 8px; ' +
+				'color: var(--control-text, var(--bs-body-color, inherit)); ' +
+				'background: var(--input-bg, var(--bs-body-bg, transparent)); ' +
+				'border: 1px solid var(--control-border, var(--bs-border-color, #ddd)); ' +
+				'border-radius: var(--radius-control, 4px);'
 		}, [ _('加载中…') ]);
 
 		// ubus log read 在部分固件返回 { msg, ... } 对象，这里统一取文本。
@@ -445,16 +449,15 @@ return view.extend({
 
 		return E('div', {}, [
 			E('h2', {}, [ 'wg-node' ]),
-			E('p', { style: 'color:#666;margin-bottom:4px' }, [
+			E('p', { style: 'color: var(--text-color, var(--bs-secondary-color, #666)); margin-bottom: 4px' }, [
 				_('当前状态：'), statusBadge,
 				' · ', _('开机自启：'), autostartBadge,
 				' · ', _('监听：'), listenNode
 			]),
 			E('h3', {}, [ _('服务控制') ]),
 			statusSection,
-			E('h3', {}, [ _('监听设置') ]),
+			E('h3', {}, [ _('服务配置') ]),
 			listenSection,
-			E('h3', {}, [ _('打开面板') ]),
 			panelSection,
 			E('h3', {}, [ _('实例') ]),
 			instanceSection,
