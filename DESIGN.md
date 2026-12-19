@@ -350,6 +350,11 @@ make package/luci-app-wg-node/compile V=s
 `config.json` 里的 `server.listen`，因此 UCI 是 OpenWrt 上的唯一权威来源；直接改
 `config.json` 的 `server.listen` 仅在不使用 UCI 配置时生效。
 
+实例级「停用」（面板按钮或 `POST /api/v1/instances/{name}/toggle`）只把接口置 DOWN、
+清除该实例的策略路由，并撤掉它对应的 fw4 zone/forwarding 与 nft 规则；接口本身、私钥、
+peer、端口与 ifindex 全部保留，重新启用时直接复用，不做删除重建。删除接口只发生在
+「删除实例」动作上。
+
 禁用语义（OpenWrt）：`/etc/rc.d/S95wg-node` 由包 postinst 常驻（镜像构建时也写入
 rootfs），是否启动只由 `/etc/config/wg-node` 的 `enabled` 决定，init 脚本与
 `/etc/hotplug.d/iface/90-wg-node` 都检查它。LuCI 用「启用服务」勾选框 +

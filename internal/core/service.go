@@ -395,11 +395,11 @@ func (s *Service) SetEnabled(name string, enabled bool) (updated store.Instance,
 	if enabled {
 		return updated, applyInstance(updated)
 	}
-	if _, table := wg.PolicyIDs(name); true {
-		wg.ClearPolicyRouting(table)
-	}
-	wg.RemoveDevice(name)
-	return updated, nil
+	// 停用只把接口置 DOWN：保留私钥、peer、端口与 ifindex，重新启用时不删了重建，
+	// 与服务停止（Teardown）和启动对账（applyInstance）的语义保持一致。
+	_, table := wg.PolicyIDs(name)
+	wg.ClearPolicyRouting(table)
+	return updated, wg.SetDown(name)
 }
 
 // DeleteInstance 删除实例并从内核移除接口。
