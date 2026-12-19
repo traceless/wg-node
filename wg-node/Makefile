@@ -16,7 +16,7 @@ PKG_BUILD_FLAGS:=no-mips16
 WG_SRC:=$(TOPDIR)/feeds/wgnode
 
 GO_PKG:=github.com/traceless/wg-node
-GO_PKG_BUILD_PKG:=./cmd/wg-node
+GO_PKG_BUILD_PKG:=$(GO_PKG)/cmd/wg-node
 
 include $(INCLUDE_DIR)/package.mk
 include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
