@@ -137,15 +137,25 @@ return view.extend({
 			});
 		};
 
-		// ---- 服务控制：S95 常驻，是否启动只看 UCI enabled ----
+		// ---- 服务配置：S95 常驻，是否启动只看 UCI enabled ----
 		const enabledInput = E('input', { type: 'checkbox', checked: enabledFlag, style: 'margin-right: 6px' });
 
-		const applyEnabled = ui.createHandlerFn(self, function() {
+		const applyConfig = ui.createHandlerFn(self, function() {
 			const on = enabledInput.checked;
+			const port = portInput.value.trim();
+
+			if (!validPort(port)) {
+				notify(_('端口不合法：%s（应为 1-65535）').format(port), 'danger');
+				return;
+			}
+
+			const listen = joinListen('0.0.0.0', port);
+
 			return uci.load('wg-node').then(function() {
 				const s = uci.sections('wg-node')[0];
 				const name = s ? s['.name'] : uci.add('wg-node', 'wg-node');
 				uci.set('wg-node', name, 'enabled', on ? '1' : '0');
+				uci.set('wg-node', name, 'listen', listen);
 				return uci.save().then(function() {
 					return uci.commit('wg-node');
 				});
@@ -154,7 +164,9 @@ return view.extend({
 				// 启用时 restart 拉起进程；禁用时 restart 的停止阶段会拆除接口与防火墙。
 				return execInit('restart');
 			}).then(function() {
-				notify(on ? _('服务已启用') : _('服务已禁用'), 'success');
+				notify(on ? _('配置已保存，服务已启用') : _('配置已保存，服务已禁用'), 'success');
+				listenNode.textContent = listen;
+				updatePanel();
 			}).catch(function(e) {
 				notify(_('保存失败：') + (e.message || e), 'danger');
 			}).then(refreshStatus).then(function() {
@@ -175,16 +187,14 @@ return view.extend({
 			})
 		}, [ _('重启') ]);
 
+		const applyBtn = E('button', {
+			class: 'btn cbi-button cbi-button-apply',
+			click: applyConfig
+		}, [ _('保存并应用') ]);
+
 		// ---- 服务控制 ----
 		const statusSection = E('div', { class: 'cbi-map' }, [
-			row(_('启动服务'), enabledInput, _('禁用会停止服务、删除 wgn 接口并撤销防火墙；启用会恢复开机启动并重建接口。')),
-			E('div', { class: 'cbi-page-actions' }, [
-				E('button', {
-					class: 'btn cbi-button cbi-button-apply',
-					click: applyEnabled
-				}, [ _('保存并应用') ]),
-				restartBtn
-			])
+			row(_('启动服务'), enabledInput, _('禁用会停止服务、删除 wgn 接口并撤销防火墙；启用会恢复开机启动并重建接口。'))
 		]);
 
 		// ---- 监听端口（固定监听 0.0.0.0）----
@@ -196,42 +206,8 @@ return view.extend({
 			style: 'width: 6em'
 		});
 
-		const saveListen = ui.createHandlerFn(self, function() {
-			const port = portInput.value.trim();
-
-			if (!validPort(port)) {
-				notify(_('端口不合法：%s（应为 1-65535）').format(port), 'danger');
-				return;
-			}
-
-			const value = joinListen('0.0.0.0', port);
-
-			return uci.load('wg-node').then(function() {
-				const s = uci.sections('wg-node')[0];
-				const name = s ? s['.name'] : uci.add('wg-node', 'wg-node');
-				uci.set('wg-node', name, 'listen', value);
-				return uci.save();
-			}).then(function() {
-				return uci.commit('wg-node');
-			}).then(function() {
-				return fs.exec(INIT, [ 'restart' ]);
-			}).then(function(res) {
-				if (!execOk(res))
-					throw new Error(execErr(res));
-				notify(_('监听地址已保存为 %s，服务已重启').format(value), 'success');
-				listenNode.textContent = value;
-				updatePanel();
-				return refreshStatus();
-			}).catch(function(e) {
-				notify(_('保存失败：') + (e.message || e), 'danger');
-			});
-		});
-
 		const listenSection = E('div', { class: 'cbi-map' }, [
-			row(_('端口'), E('div', {}, [
-				portInput, ' ',
-				E('button', { class: 'btn cbi-button cbi-button-apply', click: saveListen }, [ _('保存并重启') ])
-			]))
+			row(_('端口'), portInput)
 		]);
 
 		// ---- 打开面板 ----
@@ -292,7 +268,8 @@ return view.extend({
 				panelLink, ' ',
 				E('button', { class: 'btn cbi-button cbi-button-action', click: copyPanel }, [ _('复制链接') ])
 			]), _('链接携带访问令牌，通过地址片段传递（不会写入服务端日志），打开后自动登录。请勿外传。')),
-			row(_('链接'), panelUrlInput)
+			row(_('链接'), panelUrlInput),
+			E('div', { class: 'cbi-page-actions' }, [ applyBtn, restartBtn ])
 		]);
 
 		// ---- 实例概览 ----
