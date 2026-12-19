@@ -346,8 +346,9 @@ make package/luci-app-wg-node/compile V=s
 rootfs），是否启动只由 `/etc/config/wg-node` 的 `enabled` 决定，init 脚本与
 `/etc/hotplug.d/iface/90-wg-node` 都检查它。LuCI 用「启用服务」勾选框 +
 「保存并应用」：写 `enabled` 并 commit 后执行 `restart`——启用时拉起进程；禁用时
-`restart` 的停止阶段会删除全部 wgn 接口、撤销 fw4 段与独立 nft 表，因此隧道立即
-关闭，重启后也不会被 iface 热插拔的 `-once` 重新拉起。
+`restart` 的停止阶段会把 wgn 接口置为 DOWN、撤销 fw4 段与独立 nft 表，因此隧道立即
+关闭；接口本身保留，重新启用时直接复用（不重建、不重新分配端口）。重启后也不会被
+iface 热插拔的 `-once` 重新拉起。
 
 #### 8.1.2 携带临时令牌免密跳转
 

@@ -437,8 +437,9 @@ func (s *Service) DeleteInstance(name string) (err error) {
 	return wg.RemoveDevice(name)
 }
 
-// Teardown 删除全部实例接口并撤销防火墙规则，用于显式停止服务。
-// 只清理运行态，不改配置：下次启动仍按 config.json 重建。
+// Teardown 停用全部实例接口并撤销策略路由与防火墙，用于显式停止服务。
+// 接口置为 DOWN 而不删除：私钥、peer、端口都留在内核里，重新启动直接复用；
+// 配置仍是唯一真值，下次启动按 config.json 重新对账。
 func (s *Service) Teardown() (errs []error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -447,7 +448,7 @@ func (s *Service) Teardown() (errs []error) {
 	for _, i := range cfg.Instances {
 		_, table := wg.PolicyIDs(i.Name)
 		wg.ClearPolicyRouting(table)
-		if err := wg.RemoveDevice(i.Name); err != nil {
+		if err := wg.SetDown(i.Name); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", i.Name, err))
 		}
 	}

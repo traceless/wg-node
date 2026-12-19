@@ -194,7 +194,7 @@ return view.extend({
 
 		// ---- 服务控制 ----
 		const statusSection = E('div', { class: 'cbi-map' }, [
-			row(_('启动服务'), enabledInput, _('禁用会停止服务、删除 wgn 接口并撤销防火墙；启用会恢复开机启动并重建接口。'))
+			row(_('启动服务'), enabledInput, _('禁用会停止服务、停用 wgn 接口并撤销防火墙；启用会恢复开机启动并重建接口。'))
 		]);
 
 		// ---- 监听端口（固定监听 0.0.0.0）----
