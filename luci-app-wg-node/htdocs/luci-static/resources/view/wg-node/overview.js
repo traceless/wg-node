@@ -317,7 +317,7 @@ return view.extend({
 						E('th', { class: 'th' }, [ _('角色') ]),
 						E('th', { class: 'th' }, [ _('启用') ]),
 						E('th', { class: 'th' }, [ _('监听端口') ]),
-						E('th', { class: 'th' }, [ _('客户端') ]),
+						E('th', { class: 'th' }, [ _('对端设备') ]),
 						E('th', { class: 'th' }, [ _('接口') ])
 					])
 				].concat(rows)));
