@@ -11,3 +11,5 @@ PKG_LICENSE:=MIT
 PKG_MAINTAINER:=traceless
 
 include $(TOPDIR)/feeds/luci/luci.mk
+
+# call BuildPackage - OpenWrt buildroot signature
