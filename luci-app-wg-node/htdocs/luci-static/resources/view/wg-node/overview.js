@@ -141,7 +141,10 @@ return view.extend({
 		};
 
 		// ---- 服务配置：S95 常驻，是否启动只看 UCI enabled ----
-		const enabledInput = E('input', { type: 'checkbox', checked: enabledFlag, style: 'margin-right: 6px' });
+		// 注意：LuCI 的 E() 通过 setAttribute 写属性，checked=false 会变成
+		// checked="false"（仍然选中），所以这里创建后再设置 DOM 属性。
+		const enabledInput = E('input', { type: 'checkbox', style: 'margin-right: 6px' });
+		enabledInput.checked = enabledFlag;
 
 		const applyConfig = ui.createHandlerFn(self, function() {
 			const on = enabledInput.checked;
