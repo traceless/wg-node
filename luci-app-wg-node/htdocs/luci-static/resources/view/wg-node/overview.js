@@ -96,6 +96,8 @@ function statOk(path) {
 
 return view.extend({
 	load: function() {
+		// 强制重新读取，避免保存后模块缓存仍返回旧值导致开关显示与配置不一致。
+		uci.unload('wg-node');
 		return Promise.all([
 			uci.load('wg-node').catch(function() { }),
 			fs.read(CONF).catch(function() { return ''; })
@@ -161,10 +163,11 @@ return view.extend({
 					return uci.apply();
 				});
 			}).then(function() {
-				enabledFlag = on;
 				// 启用时 restart 拉起进程；禁用时 restart 的停止阶段会拆除接口与防火墙。
 				return execInit('restart');
 			}).then(function() {
+				enabledFlag = on;
+				enabledInput.checked = on;
 				notify(on ? _('配置已保存，服务已启用') : _('配置已保存，服务已禁用'), 'success');
 				listenNode.textContent = listen;
 			}).catch(function(e) {
