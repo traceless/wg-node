@@ -4,6 +4,7 @@ package wg
 import (
 	"fmt"
 	"net"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -698,10 +699,12 @@ func defaultRouteLinkName() string {
 }
 
 // LANSubnets 返回本机可用的局域网网段（按 /24 归并），供客户端实例的 LAN 出隧道 SNAT 使用。
-// 排除回环、WireGuard、默认路由所在接口（WAN）以及容器/隧道类虚拟接口。
+// 排除回环、WireGuard、WAN 接口以及容器/隧道类虚拟接口。
+// WAN 由「默认路由口 + UCI network 里 wan/wan6 的设备」共同判定：开机早期默认路由尚未
+// 建立，只看默认路由会把 WAN 网段误当成 LAN 写进 SNAT 规则。
 // 默认路由口同时就是唯一 LAN 口的旁路由场景下会返回空，此时需要手工填写网段。
 func LANSubnets() []string {
-	wan := defaultRouteLinkName()
+	wan := wanLinkNames()
 	links, err := netlink.LinkList()
 	if err != nil {
 		return nil
@@ -710,7 +713,7 @@ func LANSubnets() []string {
 	out := []string{}
 	for _, l := range links {
 		name := l.Attrs().Name
-		if name == "lo" || strings.HasPrefix(name, "wg") || name == wan || isVirtualLink(name) {
+		if name == "lo" || strings.HasPrefix(name, "wg") || wan[name] || isWanLikeLink(name) || isVirtualLink(name) {
 			continue
 		}
 		if l.Attrs().OperState == netlink.OperDown {
@@ -733,6 +736,46 @@ func LANSubnets() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// wanLinkNames 返回应视为 WAN 的接口名集合：默认路由口，加上 UCI network 里
+// wan/wan6 绑定的设备。后者用于覆盖开机早期默认路由还没建立的窗口。
+func wanLinkNames() map[string]bool {
+	out := map[string]bool{}
+	if n := defaultRouteLinkName(); n != "" {
+		out[n] = true
+	}
+	for _, key := range []string{
+		"network.wan.device", "network.wan.ifname",
+		"network.wan6.device", "network.wan6.ifname",
+	} {
+		if v := uciGet(key); v != "" {
+			out[v] = true
+		}
+	}
+	return out
+}
+
+// uciGet 读取 UCI 配置项；非 OpenWrt 环境或键不存在时返回空串。
+func uciGet(key string) string {
+	out, err := exec.Command("uci", "-q", "get", key).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// isWanLikeLink 兜底判断典型的上行接口名（PPPoE、移动网络、USB 共享），
+// 用于 UCI 里没登记、默认路由又尚未建立的开机早期。
+func isWanLikeLink(name string) bool {
+	for _, p := range []string{
+		"wan", "ppp", "pppoe", "usb", "wwan", "rmnet", "lte", "modem",
+	} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // isVirtualLink 判断容器/隧道类虚拟接口，这些网段不应写进 LAN 出隧道的 SNAT。

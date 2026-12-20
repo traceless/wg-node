@@ -365,9 +365,47 @@ func (s *Service) CreateInstance(in InstanceInput) (inst store.Instance, err err
 		return store.Instance{}, err
 	}
 	if err := applyInstance(inst); err != nil {
+		// 配置已落盘但下发失败：把刚创建的实例撤掉，避免配置与内核不一致。
+		s.restoreInstance(inst.Name, nil)
 		return inst, err
 	}
 	return inst, nil
+}
+
+// restoreInstance 把实例恢复为 prev（nil 表示删除该实例），用于下发失败后的回滚。
+func (s *Service) restoreInstance(name string, prev *store.Instance) {
+	_ = s.st.Update(func(c *store.Config) error {
+		if prev == nil {
+			out := c.Instances[:0]
+			for _, i := range c.Instances {
+				if i.Name != name {
+					out = append(out, i)
+				}
+			}
+			c.Instances = out
+			return nil
+		}
+		for idx := range c.Instances {
+			if c.Instances[idx].Name == name {
+				c.Instances[idx] = *prev
+			}
+		}
+		return nil
+	})
+}
+
+// findInstance 返回指定实例的副本，用于下发失败时回滚。
+func (s *Service) findInstance(name string) (store.Instance, bool) {
+	snap := s.st.Snapshot()
+	if snap == nil {
+		return store.Instance{}, false
+	}
+	for _, i := range snap.Instances {
+		if i.Name == name {
+			return i, true
+		}
+	}
+	return store.Instance{}, false
 }
 
 // SetEnabled 启停实例：停用时撤销策略路由并移除设备，启用时重新下发。
@@ -392,14 +430,27 @@ func (s *Service) SetEnabled(name string, enabled bool) (updated store.Instance,
 	}); err != nil {
 		return store.Instance{}, err
 	}
+	prev, hasPrev := s.findInstance(name)
 	if enabled {
-		return updated, applyInstance(updated)
+		if aerr := applyInstance(updated); aerr != nil {
+			if hasPrev {
+				s.restoreInstance(name, &prev)
+			}
+			return prev, fmt.Errorf("启用失败，配置已回滚: %w", aerr)
+		}
+		return updated, nil
 	}
 	// 停用只把接口置 DOWN：保留私钥、peer、端口与 ifindex，重新启用时不删了重建，
 	// 与服务停止（Teardown）和启动对账（applyInstance）的语义保持一致。
 	_, table := wg.PolicyIDs(name)
 	wg.ClearPolicyRouting(table)
-	return updated, wg.SetDown(name)
+	if derr := wg.SetDown(name); derr != nil {
+		if hasPrev {
+			s.restoreInstance(name, &prev)
+		}
+		return prev, fmt.Errorf("停用失败，配置已回滚: %w", derr)
+	}
+	return updated, nil
 }
 
 // DeleteInstance 删除实例并从内核移除接口。
@@ -471,6 +522,7 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (updated store.I
 			err = ferr
 		}
 	}()
+	prev, hasPrev := s.findInstance(name)
 	err = s.st.Update(func(c *store.Config) error {
 		for idx := range c.Instances {
 			i := &c.Instances[idx]
@@ -546,12 +598,17 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (updated store.I
 	if err != nil {
 		return store.Instance{}, err
 	}
-	err = applyInstance(updated)
+	if aerr := applyInstance(updated); aerr != nil {
+		if hasPrev {
+			s.restoreInstance(name, &prev)
+		}
+		return store.Instance{}, fmt.Errorf("下发失败，配置已回滚: %w", aerr)
+	}
 	// apply 会清掉默认接管的策略规则，改完配置后重新等握手，成功再接管
-	if err == nil && updated.Role == "client" && updated.Peer != nil && updated.Peer.RouteMode == "default" {
+	if updated.Role == "client" && updated.Peer != nil && updated.Peer.RouteMode == "default" {
 		go s.maybeApplyDefaultRoute(updated)
 	}
-	return updated, err
+	return updated, nil
 }
 
 // AddClient 新增客户端，返回客户端与它的 .conf 文本。
