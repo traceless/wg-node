@@ -98,24 +98,62 @@ func lanExempt(i store.Instance) []string {
 }
 
 // CreateInstance 新建实例并立即下发。
+// routeAliveWindow 判定上游是否可用的握手时效：超过该时间没有新握手视为隧道已断。
+const routeAliveWindow = 150 * time.Second
+
+// recentHandshake 判断实例是否有过时效内的握手。
+func recentHandshake(name string) bool {
+	st, err := wg.Status(name)
+	if err != nil {
+		return false
+	}
+	for _, p := range st.Peers {
+		if !p.LastHandshake.IsZero() && time.Since(p.LastHandshake) < routeAliveWindow {
+			return true
+		}
+	}
+	return false
+}
+
 // syncDefaultRoute 依据最近握手时间启用或撤销默认路由接管（fail-open）。
+// 是否已接管以内核里的策略规则为准，因此可以每 10 秒无副作用地重复调用。
 func (s *Service) syncDefaultRoute(i store.Instance) {
 	mark, table := wg.PolicyIDs(i.Name)
-	alive := false
-	if st, err := wg.Status(i.Name); err == nil {
-		for _, p := range st.Peers {
-			if !p.LastHandshake.IsZero() && time.Since(p.LastHandshake) < 150*time.Second {
-				alive = true
-			}
-		}
-	}
-	if alive {
+	alive := recentHandshake(i.Name)
+	active := wg.PolicyRoutingActive(table)
+	switch {
+	case alive && !active:
 		if err := wg.EnsurePolicyRouting(i.Name, mark, table, lanExempt(i)); err != nil {
 			log.Printf("[%s] 启用默认路由接管失败: %v", i.Name, err)
+			return
 		}
-		return
+		log.Printf("[%s] 上游握手正常，已接管默认路由", i.Name)
+	case !alive && active:
+		wg.ClearPolicyRouting(table)
+		log.Printf("[%s] 上游 %d 秒未握手，已撤销默认路由接管（回落到本机 WAN）",
+			i.Name, int(routeAliveWindow.Seconds()))
 	}
-	wg.ClearPolicyRouting(table)
+}
+
+// StartRouteMonitor 启动默认路由接管的健康监控：每 10 秒复核握手状态，
+// 隧道断开立即撤销接管，恢复后重新接管，避免 LAN 流量长时间灌进死隧道。
+func (s *Service) StartRouteMonitor() {
+	go func() {
+		t := time.NewTicker(10 * time.Second)
+		defer t.Stop()
+		for range t.C {
+			cfg := s.st.Snapshot()
+			if cfg == nil {
+				continue
+			}
+			for _, i := range cfg.Instances {
+				if !i.Enabled || i.Role != "client" || i.Peer == nil || i.Peer.RouteMode != "default" {
+					continue
+				}
+				s.syncDefaultRoute(i)
+			}
+		}
+	}()
 }
 
 // maybeApplyDefaultRoute 等上游握手成功后再接管默认路由。
@@ -126,16 +164,9 @@ func (s *Service) maybeApplyDefaultRoute(i store.Instance) {
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, err := wg.Status(i.Name); err == nil {
-			for _, p := range st.Peers {
-				if !p.LastHandshake.IsZero() && time.Since(p.LastHandshake) < 150*time.Second {
-					mark, table := wg.PolicyIDs(i.Name)
-					if err := wg.EnsurePolicyRouting(i.Name, mark, table, lanExempt(i)); err != nil {
-						log.Printf("[%s] 启用默认路由接管失败: %v", i.Name, err)
-					}
-					return
-				}
-			}
+		if recentHandshake(i.Name) {
+			s.syncDefaultRoute(i)
+			return
 		}
 		time.Sleep(time.Second)
 	}

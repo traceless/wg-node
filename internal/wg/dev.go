@@ -539,6 +539,21 @@ func policyOwnsPriority(table, priority int) bool {
 	return priority == old || priority == old+1
 }
 
+// PolicyRoutingActive 判断该策略表是否已经有本工具的规则在生效。
+// 用它代替内存状态做幂等判断：apply 时会清空策略规则，内存标记会与内核脱节。
+func PolicyRoutingActive(table int) bool {
+	rules, err := netlink.RuleList(netlink.FAMILY_V4)
+	if err != nil {
+		return false
+	}
+	for _, r := range rules {
+		if r.Table == table && policyOwnsPriority(table, r.Priority) {
+			return true
+		}
+	}
+	return false
+}
+
 // PolicyIDs 由实例名推导 fwmark 与路由表号（稳定且不易冲突）。
 func PolicyIDs(name string) (int, int) {
 	h := 0

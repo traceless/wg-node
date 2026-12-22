@@ -99,6 +99,7 @@ func main() {
 	log.Printf("wg-node %s 启动，Web 监听 %s", version, addr)
 
 	go schedule(svc)
+	svc.StartRouteMonitor()
 
 	srv := &http.Server{
 		Addr:              addr,

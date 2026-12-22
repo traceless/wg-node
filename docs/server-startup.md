@@ -149,11 +149,14 @@ chain postrouting {
 | 机制 | 触发 | 行为 |
 |---|---|---|
 | 后台对账 | 每 60 秒 | `ReconcileAll`：比较配置与内核，不一致才 apply；末尾固定执行一次 `syncFirewall` |
+| 默认路由监控 | 每 10 秒 | `StartRouteMonitor`：只针对全局接管（`route_mode=default`）的客户端实例，按最近握手时间接管/撤销默认路由 |
 | 到期检查 | 每 30 秒 | 到期且启用的设备端自动停用 |
 | 手动自检 | 页面「自检」/`GET /api/v1/system/check` | 只读，列出问题与是否可修复 |
 | 手动修复 | 页面「修复」/`POST /api/v1/system/repair` | `EnforceExpiry` + `ReconcileAll`，幂等重放 |
 
 `ReconcileAll` 只在实例**不健康**时才重新下发。健康判定包括：接口存在、监听端口一致、peer 数量一致、接口地址一致、接口处于 UP、直连路由存在。健康时不下发，避免每轮重建 WireGuard socket 导致隧道抖动。
+
+默认路由接管以「最近 150 秒内是否有握手」为准：握手正常才接管，超时立即撤销并回落到本机 WAN，恢复握手后再次接管。是否已接管以内核里的策略规则为准（`wg.PolicyRoutingActive`），因此监控可以每 10 秒幂等执行，不会重复下发规则。
 
 ### 5.2 自检项
 
