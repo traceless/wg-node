@@ -53,6 +53,14 @@ function instanceCard(ctx, inst) {
 			el('dd', { class: 'wgn-mono' }, [inst.address4 || '—']),
 			el('dt', {}, [t('上级 Endpoint', 'Upstream')]),
 			el('dd', { class: 'wgn-mono' }, [(inst.peer && inst.peer.endpoint) || '—']),
+			el('dt', {}, [t('内核端点', 'Kernel endpoint')]),
+			el('dd', { class: 'wgn-mono' }, [
+				inst.kernel_endpoint
+					? (inst.peer && inst.peer.endpoint && inst.kernel_endpoint !== inst.peer.endpoint
+						? el('span', { class: 'text-warning' }, [inst.kernel_endpoint])
+						: inst.kernel_endpoint)
+					: '—'
+			]),
 			el('dt', {}, [t('路由模式', 'Route mode')]),
 			el('dd', {}, [inst.peer && inst.peer.route_mode === 'default' ? t('全局接管', 'All traffic') : t('按 AllowedIPs 分流', 'Split by AllowedIPs')]),
 			el('dt', {}, [t('内网互访', 'LAN access')]),

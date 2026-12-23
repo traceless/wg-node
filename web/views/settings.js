@@ -97,7 +97,10 @@ export default async function settingsView(ctx) {
 					field(t('本机私钥', 'Private key'), cPriv),
 					field(t('上级公钥', 'Upstream public key'), cPub),
 					field(t('预共享密钥', 'Preshared key'), cPsk),
-					field(t('上级 Endpoint', 'Upstream endpoint'), cEp),
+					field(t('上级 Endpoint', 'Upstream endpoint'), cEp,
+						inst.kernel_endpoint
+							? t('内核当前使用：' + inst.kernel_endpoint + '。填域名时，断线后会自动重新解析并更新', 'In use: ' + inst.kernel_endpoint + '. With a hostname, it is re-resolved and updated after disconnect')
+							: t('支持域名；断线且解析结果变化时自动更新内核端点', 'Hostnames supported; kernel endpoint is refreshed after disconnect when the record changes')),
 					field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('包含 0.0.0.0/0 时自动配置 fwmark 策略路由', 'Includes 0.0.0.0/0 enables policy routing')),
 					field(t('保活间隔', 'Keepalive'), cKa),
 					switchRow(cUpstream, t('允许上级访问本机内网', 'Allow upstream to reach this LAN'), t('入方向：还需在上级节点把本机内网网段加入本 peer 的 AllowedIPs', 'Inbound: also add this LAN subnet to this peer upstream')),

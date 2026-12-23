@@ -156,6 +156,56 @@ func (s *Service) StartRouteMonitor() {
 	}()
 }
 
+// StartEndpointGuard 启动端点守护：每 60 秒对配置里使用域名的客户端端点做重解析。
+// 只有「握手已超时」且「解析结果与内核当前端点不一致」时才更新，避免与内核的
+// endpoint roaming 抢地址，也不在链路正常时来回切换。
+func (s *Service) StartEndpointGuard() {
+	go func() {
+		t := time.NewTicker(60 * time.Second)
+		defer t.Stop()
+		for range t.C {
+			cfg := s.st.Snapshot()
+			if cfg == nil {
+				continue
+			}
+			for _, i := range cfg.Instances {
+				s.syncPeerEndpoint(i)
+			}
+		}
+	}()
+}
+
+// syncPeerEndpoint 处理单个实例的域名端点漂移。
+func (s *Service) syncPeerEndpoint(i store.Instance) {
+	if !i.Enabled || i.Role != "client" || i.Peer == nil || i.Peer.Endpoint == "" {
+		return
+	}
+	host, _, err := net.SplitHostPort(i.Peer.Endpoint)
+	if err != nil || net.ParseIP(strings.Trim(host, "[]")) != nil {
+		// 非法写法或字面 IP：没有漂移的可能，不需要守护。
+		return
+	}
+	if recentHandshake(i.Name) {
+		return
+	}
+	ua, rerr := net.ResolveUDPAddr("udp", i.Peer.Endpoint)
+	if rerr != nil {
+		// DNS 暂时不可用，留到下一个周期重试。
+		log.Printf("[%s] 端点域名解析失败，稍后重试: %v", i.Name, rerr)
+		return
+	}
+	cur := wg.PeerEndpoint(i.Name, i.Peer.PublicKey)
+	next := ua.String()
+	if cur == next {
+		return
+	}
+	if err := wg.SetPeerEndpoint(i.Name, i.Peer.PublicKey, i.Peer.Endpoint); err != nil {
+		log.Printf("[%s] 刷新端点失败: %v", i.Name, err)
+		return
+	}
+	log.Printf("[%s] 端点已按域名重新解析: %s -> %s", i.Name, cur, next)
+}
+
 // maybeApplyDefaultRoute 等上游握手成功后再接管默认路由。
 // 上游不可达时直接接管会把整机流量灌进死隧道，导致设备失联，因此握手失败就不启用。
 func (s *Service) maybeApplyDefaultRoute(i store.Instance) {
@@ -894,10 +944,8 @@ func (s *Service) ReconcileAll() (errs []error) {
 			}
 			continue
 		}
-		// 关键：状态已经一致时不要再下发配置。
-		// 每次下发都会让内核重建 WireGuard 的 UDP socket，端口占用时重建失败，
-		// 设备会短暂失去收发能力（表现为隧道"偶尔断开"）。
-		if instanceHealthy(i) {
+		reason := instanceHealthIssue(i)
+		if reason == "" {
 			// 健康时也要复核默认路由接管：上游断掉就撤销，避免把整机流量灌进死隧道
 			if i.Role == "client" && i.Peer != nil && i.Peer.RouteMode == "default" {
 				s.syncDefaultRoute(i)
@@ -906,9 +954,12 @@ func (s *Service) ReconcileAll() (errs []error) {
 		}
 		if err := applyInstance(i); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", i.Name, err))
-		} else if i.Role == "client" && i.Peer != nil && i.Peer.RouteMode == "default" {
+		} else {
+			log.Printf("[%s] 对账发现不一致（%s），已重新下发", i.Name, reason)
 			// 重新下发会清掉策略规则，交给后台等握手后再接管
-			go s.maybeApplyDefaultRoute(i)
+			if i.Role == "client" && i.Peer != nil && i.Peer.RouteMode == "default" {
+				go s.maybeApplyDefaultRoute(i)
+			}
 		}
 	}
 	if managed, err := wg.ListManaged(); err == nil {
@@ -931,12 +982,18 @@ func (s *Service) ReconcileAll() (errs []error) {
 
 // instanceHealthy 判断内核状态是否已与配置一致，用于避免无意义的下发。
 func instanceHealthy(i store.Instance) bool {
+	return instanceHealthIssue(i) == ""
+}
+
+// instanceHealthIssue 返回内核状态与配置不一致的第一处原因，健康时返回空串。
+// 保留具体原因是为了在周期对账的日志里能直接看出为什么重新下发。
+func instanceHealthIssue(i store.Instance) string {
 	st, err := wg.Status(i.Name)
 	if err != nil {
-		return false
+		return "接口不可用"
 	}
 	if i.ListenPort > 0 && st.ListenPort != i.ListenPort {
-		return false
+		return fmt.Sprintf("监听端口不一致（配置 %d，实际 %d）", i.ListenPort, st.ListenPort)
 	}
 	want := map[string]bool{}
 	if i.Role == "client" && i.Peer != nil {
@@ -949,29 +1006,34 @@ func instanceHealthy(i store.Instance) bool {
 		}
 	}
 	if len(st.Peers) != len(want) {
-		return false
+		return fmt.Sprintf("peer 数量不一致（配置 %d，实际 %d）", len(want), len(st.Peers))
 	}
 	for _, p := range st.Peers {
 		if !want[p.PublicKey] {
-			return false
+			return "存在配置里没有的 peer"
 		}
 	}
 	if i.Address4 != "" {
 		actual, err := wg.IPv4Addrs(i.Name)
-		if err != nil || !sameIPv4(actual, i.Address4) {
-			return false
+		if err != nil {
+			return "读取接口地址失败"
 		}
-		// 直连路由缺失时必须重新下发，否则回程流量会走到 WAN
+		if !sameIPv4(actual, i.Address4) {
+			return fmt.Sprintf("接口地址不一致（配置 %s，实际 %s）", i.Address4, strings.Join(actual, ","))
+		}
+		// 直连路由缺失时必须重新下发，否则回程流量会走到 WAN。
+		// /32 是单机地址，本身不需要网段路由（内核只留一条 host 路由），跳过检查，
+		// 否则客户端会每轮对账都被判定为不健康并重复下发。
 		if _, subnet, err := net.ParseCIDR(i.Address4); err == nil {
-			if !wg.RouteExists(i.Name, subnet.String()) {
-				return false
+			if ones, bits := subnet.Mask.Size(); ones < bits && !wg.RouteExists(i.Name, subnet.String()) {
+				return "直连路由缺失 " + subnet.String()
 			}
 		}
 	}
 	if up, err := wg.LinkUp(i.Name); err == nil && !up {
-		return false
+		return "接口未 UP"
 	}
-	return true
+	return ""
 }
 
 // syncFirewall 重新生成并应用防火墙规则；nft 不可用时静默跳过。

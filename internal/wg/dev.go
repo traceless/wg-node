@@ -586,6 +586,41 @@ func RouteExists(name, cidr string) bool {
 	return false
 }
 
+// PeerEndpoint 返回内核里指定 peer 当前的端点，未握手过时为空串。
+func PeerEndpoint(device, pubkey string) string {
+	st, err := Status(device)
+	if err != nil {
+		return ""
+	}
+	for _, p := range st.Peers {
+		if p.PublicKey == pubkey {
+			return p.Endpoint
+		}
+	}
+	return ""
+}
+
+// SetPeerEndpoint 只更新指定 peer 的端点：不重建设备、不改监听端口，
+// 供域名端点（DDNS / IPv6 前缀轮换）在断线后重新解析并接管。
+func SetPeerEndpoint(device, pubkey, endpoint string) error {
+	pk, err := wgtypes.ParseKey(pubkey)
+	if err != nil {
+		return fmt.Errorf("peer 公钥非法: %w", err)
+	}
+	ua, err := net.ResolveUDPAddr("udp", endpoint)
+	if err != nil {
+		return fmt.Errorf("endpoint 解析失败 %q: %w", endpoint, err)
+	}
+	c, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return c.ConfigureDevice(device, wgtypes.Config{
+		Peers: []wgtypes.PeerConfig{{PublicKey: pk, Endpoint: ua, UpdateOnly: true}},
+	})
+}
+
 // Status 读取设备运行态。
 func Status(name string) (*DeviceStatus, error) {
 	c, err := wgctrl.New()

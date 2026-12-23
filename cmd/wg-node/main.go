@@ -100,6 +100,7 @@ func main() {
 
 	go schedule(svc)
 	svc.StartRouteMonitor()
+	svc.StartEndpointGuard()
 
 	srv := &http.Server{
 		Addr:              addr,

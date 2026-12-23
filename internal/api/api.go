@@ -399,6 +399,9 @@ type instanceDTO struct {
 	// Running / LastHandshakeSec 来自内核运行态，只用于列表展示。
 	Running          bool  `json:"running"`
 	LastHandshakeSec int64 `json:"last_handshake_sec"`
+	// KernelEndpoint 是内核里该 peer 实际使用的端点，可能因域名重解析或
+	// endpoint roaming 与配置里的 endpoint 不同。
+	KernelEndpoint string `json:"kernel_endpoint"`
 }
 
 // attachRuntime 给列表 DTO 补充运行态摘要，失败时保持默认值（未运行）。
@@ -409,6 +412,9 @@ func attachRuntime(d *instanceDTO) {
 	}
 	d.Running = true
 	for _, p := range dev.Peers {
+		if d.KernelEndpoint == "" && p.Endpoint != "" {
+			d.KernelEndpoint = p.Endpoint
+		}
 		if p.LastHandshake.IsZero() {
 			continue
 		}
