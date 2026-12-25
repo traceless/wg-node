@@ -37,6 +37,7 @@ func New(st *store.Store) *Service { return &Service{st: st} }
 // InstanceInput 是新建实例的入参。
 type InstanceInput struct {
 	Name          string      `json:"name"`
+	Description   string      `json:"description"`
 	Role          string      `json:"role"`
 	Address4      string      `json:"address4"`
 	Address6      string      `json:"address6"`
@@ -381,6 +382,7 @@ func (s *Service) CreateInstance(in InstanceInput) (inst store.Instance, err err
 		subs := normalizeLANSubnets(in.LANSubnets)
 		inst = store.Instance{
 			Name:          in.Name,
+			Description:   strings.TrimSpace(in.Description),
 			Role:          "client",
 			Enabled:       enabled,
 			PrivateKey:    priv,
@@ -426,6 +428,7 @@ func (s *Service) CreateInstance(in InstanceInput) (inst store.Instance, err err
 	}
 	inst = store.Instance{
 		Name:           in.Name,
+		Description:    strings.TrimSpace(in.Description),
 		Role:           "server",
 		Enabled:        enabled,
 		PrivateKey:     priv,
@@ -636,6 +639,7 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (updated store.I
 				// 与创建路径保持一致：留空表示取本机网卡地址
 				i.Endpoint = wg.PrimaryIPv4()
 			}
+			i.Description = strings.TrimSpace(in.Description)
 			i.NAT = in.NAT
 			if in.AllowRouter != nil {
 				i.AllowRouter = *in.AllowRouter

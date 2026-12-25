@@ -14,6 +14,8 @@ export default async function settingsView(ctx) {
 	const { api, t, name, render, go } = ctx;
 	if (!name) return el('div', { class: 'alert alert-warning' }, [t('缺少实例名', 'Missing instance name')]);
 	const inst = await api.get('/instances/' + name);
+	// 备注：仅用于展示，便于区分实例对应的业务
+	const cDesc = el('input', { class: 'form-control', value: inst.description || '', placeholder: t('可选，例如：龙门老家', 'Optional, e.g. Longmen home') });
 
 	// 客户端角色：编辑上游节点参数
 	if (inst.role === 'client') {
@@ -47,6 +49,7 @@ export default async function settingsView(ctx) {
 			try {
 				await api.put('/instances/' + name, {
 					enabled: cEnabled.checked,
+					description: cDesc.value.trim(),
 					allow_upstream: cUpstream.checked,
 					lan_via_tunnel: cLanVia.checked,
 					lan_snat: cLanVia.checked,
@@ -85,7 +88,7 @@ export default async function settingsView(ctx) {
 
 		return el('div', {}, [
 			pageHeader({
-				title: t('实例设置', 'Instance settings') + ' · ' + name,
+				title: t('实例设置', 'Instance settings') + ' · ' + name + (inst.description ? ' · ' + inst.description : ''),
 				back: { label: t('返回', 'Back'), onclick: () => go('#/overview') },
 			}),
 			card({
@@ -93,6 +96,7 @@ export default async function settingsView(ctx) {
 				subtitle: t('路由模式：', 'Route mode: ') + (p.route_mode === 'default' ? t('全局接管', 'All traffic') : t('按 AllowedIPs 分流', 'Split by AllowedIPs')),
 				body: [
 					switchRow(cEnabled, t('启用', 'Enabled')),
+					field(t('备注', 'Description'), cDesc, t('仅用于展示，不参与接口名与规则生成', 'Display only; not used in interface names or rules')),
 					field(t('本机隧道地址', 'Tunnel address'), cAddr),
 					field('MTU', cMtu),
 					field(t('本机私钥', 'Private key'), cPriv),
@@ -150,6 +154,7 @@ export default async function settingsView(ctx) {
 				nat: nat.checked,
 				allow_router: allow.checked,
 				isolate_clients: isolate.checked,
+			description: cDesc.value.trim(),
 			};
 			if (!locked) {
 				body.address4 = addr4.value.trim();
@@ -191,6 +196,7 @@ export default async function settingsView(ctx) {
 		title: inst.role === 'client' ? t('客户端设置', 'Client settings') : t('服务器设置', 'Server settings'),
 		body: [
 			switchRow(enabled, t('启用实例', 'Enabled')),
+			field(t('备注', 'Description'), cDesc, t('仅用于展示，不参与接口名与规则生成', 'Display only; not used in interface names or rules')),
 			el('div', { class: 'row' }, [
 				el('div', { class: 'col-md-6' }, [field(t('监听端口', 'Listen port'), port)]),
 				el('div', { class: 'col-md-6' }, [field('MTU', mtu, t('默认 1420', 'Default 1420'))]),
@@ -288,7 +294,7 @@ export default async function settingsView(ctx) {
 
 	return el('div', {}, [
 		pageHeader({
-			title: t('实例设置', 'Instance settings') + ' · ' + name,
+			title: t('实例设置', 'Instance settings') + ' · ' + name + (inst.description ? ' · ' + inst.description : ''),
 			back: { label: t('返回', 'Back'), onclick: () => go('#/overview') },
 		}),
 		basic, backupCard, danger,

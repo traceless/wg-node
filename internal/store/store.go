@@ -68,6 +68,7 @@ type Peer struct {
 // Instance 是一个 WireGuard 实例，角色为 server 或 client。
 type Instance struct {
 	Name           string `json:"name"`
+	Description    string `json:"description,omitempty"` // 备注：说明业务用途，不参与下发
 	Role           string `json:"role"`
 	Enabled        bool   `json:"enabled"`
 	PrivateKey     string `json:"private_key"`
@@ -232,6 +233,9 @@ func validate(c *Config) error {
 		}
 		if seenName[in.Name] {
 			return fmt.Errorf("实例名 %q 重复", in.Name)
+		}
+		if len([]rune(in.Description)) > 40 {
+			return fmt.Errorf("实例 %s 的备注超过 40 字", in.Name)
 		}
 		seenName[in.Name] = true
 		if in.Role != "server" && in.Role != "client" {

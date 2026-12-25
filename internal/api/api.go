@@ -62,6 +62,7 @@ func (s *Server) importInstance(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Config        string   `json:"config"`
 		Name          string   `json:"name"`
+		Description   string   `json:"description"`
 		AllowUpstream bool     `json:"allow_upstream"`
 		LANViaTunnel  bool     `json:"lan_via_tunnel"`
 		LANSnat       *bool    `json:"lan_snat"`
@@ -73,6 +74,7 @@ func (s *Server) importInstance(w http.ResponseWriter, r *http.Request) {
 	}
 	inst, err := s.svc.ImportInstance(body.Config, core.InstanceInput{
 		Name:          body.Name,
+		Description:   body.Description,
 		AllowUpstream: body.AllowUpstream,
 		LANViaTunnel:  body.LANViaTunnel,
 		LANSnat:       body.LANSnat,
@@ -376,6 +378,7 @@ type clientDTO struct {
 
 type instanceDTO struct {
 	Name          string      `json:"name"`
+	Description   string      `json:"description"`
 	Role          string      `json:"role"`
 	Enabled       bool        `json:"enabled"`
 	ListenPort    int         `json:"listen_port"`
@@ -431,7 +434,7 @@ func toInstanceDTO(i store.Instance) instanceDTO {
 		subnets = []string{}
 	}
 	out := instanceDTO{
-		Name: i.Name, Role: i.Role, Enabled: i.Enabled, ListenPort: i.ListenPort,
+		Name: i.Name, Description: i.Description, Role: i.Role, Enabled: i.Enabled, ListenPort: i.ListenPort,
 		Address4: i.Address4, Address6: i.Address6, MTU: i.MTU, DNS: i.DNS,
 		Endpoint: i.Endpoint, NAT: i.NAT, AllowRouter: i.AllowRouter, Isolate: i.IsolateClients,
 		AllowUpstream: i.AllowUpstream,

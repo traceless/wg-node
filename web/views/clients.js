@@ -283,7 +283,7 @@ export default async function clientsView(ctx) {
 
 	return el('div', {}, [
 		pageHeader({
-			title: t('设备端', 'Devices') + ' · ' + name,
+			title: t('设备端', 'Devices') + ' · ' + name + (inst.description ? ' · ' + inst.description : ''),
 			subtitle: (inst.address4 || '') + (inst.endpoint ? ' · ' + inst.endpoint : ''),
 			back: { label: t('返回', 'Back'), onclick: () => go('#/overview') },
 			actions: [el('button', { class: 'btn btn-primary', onclick: add }, [t('添加设备端', 'Add device')])],
