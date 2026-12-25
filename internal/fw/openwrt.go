@@ -239,7 +239,7 @@ func GenerateOpenWRT(cfg *store.Config) string {
 		if i.Role == "client" && i.LANViaTunnel && i.LANSnat && len(i.LANSubnets) > 0 {
 			lanNat = true
 		}
-		if upstreamSnatSource(i) != "" && len(i.LANSubnets) > 0 {
+		if upstreamSnatActive(i) && len(i.LANSubnets) > 0 {
 			upNat = true
 		}
 	}
@@ -287,16 +287,16 @@ func GenerateOpenWRT(cfg *store.Config) string {
 		}
 		// 客户端角色：上级访问本机内网时把源地址改写为本机 LAN 地址，
 		// 否则内网主机（主路由、旁路由同网段主机）没有隧道网段的回程路由。
+		// 按入接口匹配，覆盖上级与同网段其他设备端转发的流量。
 		for _, i := range active(cfg) {
-			src := upstreamSnatSource(i)
-			if src == "" {
+			if !upstreamSnatActive(i) {
 				continue
 			}
 			for _, sub := range i.LANSubnets {
 				if _, _, err := net.ParseCIDR(sub); err != nil {
 					continue
 				}
-				fmt.Fprintf(&b, "\t\tip saddr %s ip daddr %s masquerade comment \"%s 上级访问内网\"\n", src, sub, i.Name)
+				fmt.Fprintf(&b, "\t\tiifname \"%s\" ip daddr %s masquerade comment \"%s 上级访问内网\"\n", i.Name, sub, i.Name)
 			}
 		}
 		b.WriteString("\t}\n")

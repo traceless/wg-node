@@ -141,33 +141,26 @@ func writePostrouting(b *strings.Builder, cfg *store.Config) {
 			fmt.Fprintf(b, "\t\tip saddr %s oifname \"%s\" masquerade comment \"%s LAN 出隧道\"\n", sub, i.Name, i.Name)
 		}
 	}
-	// 客户端角色：上级访问本机内网时把源地址改写为本机 LAN 地址，
-	// 否则内网主机没有隧道网段的回程路由（旁路由形态必现）。
+	// 客户端角色：上级访问本机内网时把源地址改写为本机 LAN 地址，否则内网主机
+	// 没有隧道网段的回程路由（旁路由形态必现）。按入接口匹配，才能覆盖所有隧道
+	// 来源（上级 10.x 与其他设备端），只匹配本机隧道地址会漏掉转发的流量。
 	for _, i := range active(cfg) {
-		src := upstreamSnatSource(i)
-		if src == "" {
+		if !upstreamSnatActive(i) {
 			continue
 		}
 		for _, sub := range i.LANSubnets {
 			if _, _, err := net.ParseCIDR(sub); err != nil {
 				continue
 			}
-			fmt.Fprintf(b, "\t\tip saddr %s ip daddr %s masquerade comment \"%s 上级访问内网\"\n", src, sub, i.Name)
+			fmt.Fprintf(b, "\t\tiifname \"%s\" ip daddr %s masquerade comment \"%s 上级访问内网\"\n", i.Name, sub, i.Name)
 		}
 	}
 	b.WriteString("\t}\n")
 }
 
-// upstreamSnatSource 返回需要做「上级访问内网」SNAT 的隧道主机地址，不适用时返回空串。
-func upstreamSnatSource(i store.Instance) string {
-	if i.Role != "client" || !i.AllowUpstream || !i.UpstreamSnatEnabled() {
-		return ""
-	}
-	ip, _, err := net.ParseCIDR(i.Address4)
-	if err != nil || ip.To4() == nil {
-		return ""
-	}
-	return ip.String() + "/32"
+// upstreamSnatActive 表示需要对「隧道 → 本机 LAN」方向做源地址改写的实例。
+func upstreamSnatActive(i store.Instance) bool {
+	return i.Role == "client" && i.AllowUpstream && i.UpstreamSnatEnabled()
 }
 
 func active(cfg *store.Config) []store.Instance {
@@ -193,7 +186,7 @@ func subnetOf(cidr string) string {
 func EnsureForwarding(cfg *store.Config) {
 	need := false
 	for _, i := range active(cfg) {
-		if (i.NAT && i.Role == "server") || (i.Role == "client" && (i.LANViaTunnel || upstreamSnatSource(i) != "")) {
+		if (i.NAT && i.Role == "server") || (i.Role == "client" && (i.LANViaTunnel || upstreamSnatActive(i))) {
 			need = true
 			break
 		}

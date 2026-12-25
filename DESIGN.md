@@ -229,7 +229,7 @@ table inet wg_node {
     chain postrouting{
         ip saddr 10.8.0.0/24 oifname != "wgn0" masquerade              # 服务端 NAT
         ip saddr <LAN 网段> oifname "wgn1" masquerade                  # 客户端模式：LAN 走隧道
-        ip saddr <隧道地址>/32 ip daddr <LAN 网段> masquerade           # 客户端模式：上级访问内网
+        iifname "wgn1" ip daddr <LAN 网段> masquerade                   # 客户端模式：上级访问内网
     }
 }
 ```
@@ -244,8 +244,9 @@ table inet wg_node {
   `lan_2`…）都会覆盖，但 `/16`、`/23` 的大网段只覆盖地址所在的那个 /24，需要手工填完整网段。
   默认路由口若登记为 UCI `network.lan` 则保留为 LAN（旁路由场景），否则视为 WAN。
 - 客户端角色反方向：`allow_upstream`（「允许上级访问本机与内网」）开启且 `upstream_snat`
-  未关闭时，追加 `<隧道地址>/32 → <LAN 网段> masquerade`，把上级访问本机内网的源地址改写为
-  本机 LAN 地址。旁路由形态下内网主机的网关不是本机，没有隧道网段回程路由，缺少这条规则
+  未关闭时，追加 `iifname <隧道口> + <LAN 网段> → masquerade`，把上级访问本机内网的源地址改写为
+  本机 LAN 地址。按**入接口**匹配而非源地址：从隧道进来的既有上级 `10.x`，也有同网段其他设备端，
+  只匹配本机隧道地址会漏掉这些转发流量。旁路由形态下内网主机的网关不是本机，没有隧道网段回程路由，缺少这条规则
   就表现为「能 ping 通旁路由、ping 不通同网段主路由」。主路由模式下回程天然经过隧道，该规则
   冗余但无害；`upstream_snat` 默认开启，可显式关闭改由上游加静态路由。
 - 不使用 zone 级 `masq`：zone masq 按出接口无条件改写源地址，会把「隧道进来又转发出去」

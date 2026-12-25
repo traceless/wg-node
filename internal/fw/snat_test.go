@@ -22,7 +22,7 @@ func snatCfg(snat *bool) *store.Config {
 
 // 上级访问本机内网时，两条代码路径都要把源地址改写为本机 LAN 地址。
 func TestUpstreamSnatRules(t *testing.T) {
-	want := `ip saddr 10.8.0.4/32 ip daddr 192.168.6.0/24 masquerade`
+	want := `iifname "wgn1" ip daddr 192.168.6.0/24 masquerade`
 	scripts := map[string]string{
 		"nft":     Generate(snatCfg(nil)),
 		"openwrt": GenerateOpenWRT(snatCfg(nil)),
