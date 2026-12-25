@@ -19,7 +19,7 @@ import (
 	"github.com/traceless/wg-node/internal/store"
 )
 
-const version = "0.6.8"
+const version = "0.6.9"
 
 // legacyDefaultPassword 是历史版本使用的固定初始口令；
 // 启动时若发现仍在使用它，会自动轮换成随机口令并打印到日志。

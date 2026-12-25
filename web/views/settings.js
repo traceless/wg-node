@@ -30,16 +30,14 @@ export default async function settingsView(ctx) {
 		const cKa = el('input', { class: 'form-control wgn-mono', value: String(p.keepalive || 25) });
 		const cUpstream = el('input', { class: 'form-check-input', type: 'checkbox' });
 		cUpstream.checked = !!inst.allow_upstream;
-		const cUpSnat = el('input', { class: 'form-check-input', type: 'checkbox' });
-		cUpSnat.checked = inst.upstream_snat !== false;
 		const cLanVia = el('input', { class: 'form-check-input', type: 'checkbox' });
 		cLanVia.checked = !!inst.lan_via_tunnel;
 		const cSubnets = el('input', { class: 'form-control wgn-mono', value: (inst.lan_subnets || []).join(', '), placeholder: '192.168.5.0/24' });
-		const needLan = () => cLanVia.checked || (cUpstream.checked && cUpSnat.checked);
+		const needLan = () => cLanVia.checked || cUpstream.checked;
 		const lanExtra = el('div', { style: needLan() ? '' : 'display:none' }, [
 			field(t('本机 LAN 网段', 'Local LAN subnets'), cSubnets, t('逗号分隔；留空自动检测 br-lan 等接口，旁路由形态检测不到时手工填写', 'Comma separated; auto-detected when empty; fill in manually on side-router setups')),
 		]);
-		[cLanVia, cUpstream, cUpSnat].forEach(x => x.addEventListener('change', () => {
+		[cLanVia, cUpstream].forEach(x => x.addEventListener('change', () => {
 			lanExtra.style.display = needLan() ? '' : 'none';
 		}));
 
@@ -50,7 +48,6 @@ export default async function settingsView(ctx) {
 				await api.put('/instances/' + name, {
 					enabled: cEnabled.checked,
 					allow_upstream: cUpstream.checked,
-					upstream_snat: cUpSnat.checked,
 					lan_via_tunnel: cLanVia.checked,
 					lan_snat: cLanVia.checked,
 					lan_subnets: cSubnets.value.split(',').map(x => x.trim()).filter(Boolean),
@@ -107,8 +104,7 @@ export default async function settingsView(ctx) {
 							: t('支持域名；断线且解析结果变化时自动更新内核端点', 'Hostnames supported; kernel endpoint is refreshed after disconnect when the record changes')),
 					field(t('AllowedIPs', 'AllowedIPs'), cAllowed, t('包含 0.0.0.0/0 时自动配置 fwmark 策略路由', 'Includes 0.0.0.0/0 enables policy routing')),
 					field(t('保活间隔', 'Keepalive'), cKa),
-					switchRow(cUpstream, t('允许上级访问本机与内网', 'Allow upstream to reach this router and LAN'), t('入方向：还需在上级节点把本机内网网段加入本 peer 的 AllowedIPs；开启后上级也可访问本机管理界面与 SSH', 'Inbound: also add this LAN subnet to this peer upstream; enabling also exposes this router management UI and SSH')),
-					switchRow(cUpSnat, t('上级访问本机内网时自动 SNAT', 'SNAT when upstream reaches this LAN'), t('把上级访问本机网段的源地址改写为本机 LAN 地址；内网主机没有隧道网段回程路由时（典型为旁路由形态）必须开启', 'Rewrites the source to this LAN address; required when LAN hosts have no route back to the tunnel subnet (typical side-router setup)')),
+					switchRow(cUpstream, t('允许上级访问本机与内网(SNAT)', 'Allow upstream to reach this router and LAN (SNAT)'), t('入方向：还需在上级节点把本机内网网段加入本 peer 的 AllowedIPs。开启后放行上级访问本机与内网，并把源地址改写为本机 LAN 地址；本机管理界面与 SSH 也会对上级开放', 'Inbound: also add this LAN subnet to this peer upstream. Also rewrites the source to this LAN address and exposes this router management UI and SSH')),
 					switchRow(cLanVia, t('LAN 经隧道出网（自动 SNAT）', 'Route LAN through tunnel (auto SNAT)'), t('经隧道转发的 LAN 流量自动做 SNAT，源地址改写为隧道地址，上级节点无需知道本机网段；是否走隧道由 AllowedIPs 决定，访问对端网段不受本开关影响', 'LAN traffic through the tunnel is SNAT\'ed to the tunnel address; no upstream config needed. Whether traffic enters the tunnel is decided by AllowedIPs; reaching remote subnets is unaffected')),
 					lanExtra,
 					saveBtn,

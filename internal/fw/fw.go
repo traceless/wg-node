@@ -159,8 +159,9 @@ func writePostrouting(b *strings.Builder, cfg *store.Config) {
 }
 
 // upstreamSnatActive 表示需要对「隧道 → 本机 LAN」方向做源地址改写的实例。
+// 「允许上级访问本机与内网」是一个开关：放行与 SNAT 一起生效。
 func upstreamSnatActive(i store.Instance) bool {
-	return i.Role == "client" && i.AllowUpstream && i.UpstreamSnatEnabled()
+	return i.Role == "client" && i.AllowUpstream
 }
 
 func active(cfg *store.Config) []store.Instance {
@@ -186,7 +187,7 @@ func subnetOf(cidr string) string {
 func EnsureForwarding(cfg *store.Config) {
 	need := false
 	for _, i := range active(cfg) {
-		if (i.NAT && i.Role == "server") || (i.Role == "client" && (i.LANViaTunnel || upstreamSnatActive(i))) {
+		if (i.NAT && i.Role == "server") || (i.Role == "client" && (i.LANViaTunnel || i.AllowUpstream)) {
 			need = true
 			break
 		}

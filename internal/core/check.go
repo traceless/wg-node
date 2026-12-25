@@ -252,7 +252,6 @@ func (s *Service) ImportBackup(name string, b Backup) (updated store.Instance, e
 				AllowRouter:    src.AllowRouter,
 				IsolateClients: src.IsolateClients,
 				AllowUpstream:  src.AllowUpstream,
-				UpstreamSnat:   src.UpstreamSnat,
 				LANViaTunnel:   src.LANViaTunnel,
 				LANSnat:        src.LANSnat,
 				LANSubnets:     append([]string(nil), src.LANSubnets...),

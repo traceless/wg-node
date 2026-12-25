@@ -109,8 +109,6 @@ function importModal(ctx) {
 	});
 	const name = el('input', { class: 'form-control wgn-mono', placeholder: t('留空自动命名（wgn0、wgn1…）', 'auto (wgn0, wgn1, ...)') });
 	const up = el('input', { class: 'form-check-input', type: 'checkbox' });
-	const upSnat = el('input', { class: 'form-check-input', type: 'checkbox' });
-	upSnat.checked = true;
 	const via = el('input', { class: 'form-check-input', type: 'checkbox' });
 	const submit = el('button', { class: 'btn btn-primary' }, [t('导入', 'Import')]);
 	const m = modal({
@@ -121,13 +119,9 @@ function importModal(ctx) {
 			field(t('实例名', 'Name'), name),
 			el('label', { class: 'form-check form-switch' }, [
 				up,
-				el('span', { class: 'form-check-label' }, [t('允许上级访问本机与内网', 'Allow upstream to reach this router and LAN')]),
+				el('span', { class: 'form-check-label' }, [t('允许上级访问本机与内网(SNAT)', 'Allow upstream to reach this router and LAN (SNAT)')]),
 			]),
-			el('label', { class: 'form-check form-switch mt-2' }, [
-				upSnat,
-				el('span', { class: 'form-check-label' }, [t('上级访问本机内网时自动 SNAT', 'SNAT when upstream reaches this LAN')]),
-			]),
-			el('div', { class: 'form-hint' }, [t('开启后上级访问本机网段时源地址改写为本机 LAN 地址；内网主机没有隧道网段回程路由（典型为旁路由形态）时必须开启。', 'Rewrites the source to this LAN address when upstream reaches local subnets; required when LAN hosts have no route back to the tunnel subnet (typical side-router setup).')]),
+			el('div', { class: 'form-hint' }, [t('开启后放行上级访问本机与内网，并把源地址改写为本机 LAN 地址（内网主机无需隧道网段回程路由）。', 'Allows upstream to reach this router and LAN, rewriting the source to this LAN address so LAN hosts need no route back to the tunnel subnet.')]),
 			el('label', { class: 'form-check form-switch mt-2' }, [
 				via,
 				el('span', { class: 'form-check-label' }, [t('LAN 经隧道出网', 'Route LAN through tunnel')]),
@@ -142,7 +136,6 @@ function importModal(ctx) {
 				config: ta.value,
 				name: name.value.trim(),
 				allow_upstream: up.checked,
-				upstream_snat: upSnat.checked,
 				lan_via_tunnel: via.checked,
 				lan_snat: via.checked,
 			});
@@ -186,8 +179,6 @@ function newInstanceModal(ctx) {
 	const cAllowed = el('input', { class: 'form-control wgn-mono', value: '0.0.0.0/0' });
 	const cKa = el('input', { class: 'form-control wgn-mono', value: '25' });
 	const cUp = el('input', { class: 'form-check-input', type: 'checkbox' });
-	const cUpSnat = el('input', { class: 'form-check-input', type: 'checkbox' });
-	cUpSnat.checked = true;
 	const cVia = el('input', { class: 'form-check-input', type: 'checkbox' });
 
 	const toggle = (input, label) => el('label', { class: 'form-check form-switch' }, [
@@ -214,11 +205,7 @@ function newInstanceModal(ctx) {
 		field(t('保活间隔', 'Keepalive'), cKa, t('秒，0 表示关闭', 'seconds, 0 disables')),
 		el('label', { class: 'form-check form-switch' }, [
 			cUp,
-			el('span', { class: 'form-check-label' }, [t('允许上级访问本机与内网', 'Allow upstream to reach this router and LAN')]),
-		]),
-		el('label', { class: 'form-check form-switch' }, [
-			cUpSnat,
-			el('span', { class: 'form-check-label' }, [t('上级访问本机内网时自动 SNAT', 'SNAT when upstream reaches this LAN')]),
+			el('span', { class: 'form-check-label' }, [t('允许上级访问本机与内网(SNAT)', 'Allow upstream to reach this router and LAN (SNAT)')]),
 		]),
 		el('label', { class: 'form-check form-switch' }, [
 			cVia,
@@ -258,7 +245,6 @@ function newInstanceModal(ctx) {
 				if (cPriv.value.trim())
 					body.private_key = cPriv.value.trim();
 				body.allow_upstream = cUp.checked;
-				body.upstream_snat = cUpSnat.checked;
 				body.lan_via_tunnel = cVia.checked;
 				body.lan_snat = cVia.checked;
 				body.peer = {
