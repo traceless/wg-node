@@ -752,7 +752,7 @@ func defaultRouteLinkName() string {
 // 排除回环、WireGuard、WAN 接口以及容器/隧道类虚拟接口。
 // WAN 由「默认路由口 + UCI network 里 wan/wan6 的设备」共同判定：开机早期默认路由尚未
 // 建立，只看默认路由会把 WAN 网段误当成 LAN 写进 SNAT 规则。
-// 默认路由口同时就是唯一 LAN 口的旁路由场景下会返回空，此时需要手工填写网段。
+// 旁路由场景下默认路由从 LAN 口出（网关是主路由），此时该口仍属 UCI lan，不会被当成 WAN。
 func LANSubnets() []string {
 	wan := wanLinkNames()
 	links, err := netlink.LinkList()
@@ -790,9 +790,10 @@ func LANSubnets() []string {
 
 // wanLinkNames 返回应视为 WAN 的接口名集合：默认路由口，加上 UCI network 里
 // wan/wan6 绑定的设备。后者用于覆盖开机早期默认路由还没建立的窗口。
+// 旁路由的默认路由从 LAN 口出，该口在 UCI 里登记为 lan 时不计入 WAN。
 func wanLinkNames() map[string]bool {
 	out := map[string]bool{}
-	if n := defaultRouteLinkName(); n != "" {
+	if n := defaultRouteLinkName(); n != "" && !isUCILANDevice(n) {
 		out[n] = true
 	}
 	for _, key := range []string{
@@ -804,6 +805,19 @@ func wanLinkNames() map[string]bool {
 		}
 	}
 	return out
+}
+
+// isUCILANDevice 判断设备是否绑定在 UCI 的 lan 网络上。
+// 旁路由没有独立 WAN，默认路由往往从 br-lan 出，这种口不能当成 WAN 排除。
+func isUCILANDevice(dev string) bool {
+	for _, key := range []string{"network.lan.device", "network.lan.ifname"} {
+		for _, f := range strings.Fields(uciGet(key)) {
+			if f == dev {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // uciGet 读取 UCI 配置项；非 OpenWrt 环境或键不存在时返回空串。

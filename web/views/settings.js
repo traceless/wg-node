@@ -35,12 +35,13 @@ export default async function settingsView(ctx) {
 		const cLanVia = el('input', { class: 'form-check-input', type: 'checkbox' });
 		cLanVia.checked = !!inst.lan_via_tunnel;
 		const cSubnets = el('input', { class: 'form-control wgn-mono', value: (inst.lan_subnets || []).join(', '), placeholder: '192.168.5.0/24' });
-		const lanExtra = el('div', { style: cLanVia.checked ? '' : 'display:none' }, [
-			field(t('本机 LAN 网段', 'Local LAN subnets'), cSubnets, t('逗号分隔；留空自动检测 br-lan 等接口', 'Comma separated; auto-detected when empty')),
+		const needLan = () => cLanVia.checked || (cUpstream.checked && cUpSnat.checked);
+		const lanExtra = el('div', { style: needLan() ? '' : 'display:none' }, [
+			field(t('本机 LAN 网段', 'Local LAN subnets'), cSubnets, t('逗号分隔；留空自动检测 br-lan 等接口，旁路由形态检测不到时手工填写', 'Comma separated; auto-detected when empty; fill in manually on side-router setups')),
 		]);
-		cLanVia.addEventListener('change', () => {
-			lanExtra.style.display = cLanVia.checked ? '' : 'none';
-		});
+		[cLanVia, cUpstream, cUpSnat].forEach(x => x.addEventListener('change', () => {
+			lanExtra.style.display = needLan() ? '' : 'none';
+		}));
 
 		const saveBtn = el('button', { class: 'btn btn-primary' }, [t('保存', 'Save')]);
 		saveBtn.addEventListener('click', async () => {
