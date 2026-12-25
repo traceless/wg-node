@@ -159,6 +159,28 @@ ip saddr <本机隧道地址>/32 ip daddr <本机 LAN 网段> masquerade
 
 为什么需要：内网主机收到源为隧道地址的包，回包时若没有 `10.x` 回程路由就走默认网关丢弃。**主路由模式**下内网主机的网关就是本机，回程天然经过隧道，SNAT 属于冗余但无害（代价是内网看到的源地址是本机 LAN 地址）；**旁路由模式**（本机 LAN 与主路由同网段、网关指向主路由）必须靠它，或改由主路由加静态路由 `10.8.0.0/24 → 本机 LAN 地址` 并关闭本开关。手工等效配置见 [peer-openwrt-setup.md](peer-openwrt-setup.md) 第 6 节。
 
+### 4.4 本机 LAN 网段探测
+
+客户端实例的 `lan_subnets` 留空表示自动探测：每次应用防火墙时按当前接口重算，**不落盘**。判定是**排除法**——遍历本机网卡，命中任一条即跳过，其余全部收录：
+
+| 排除条件 | 说明 |
+|---|---|
+| `lo`、`wg*` | 回环与隧道接口（含本工具的 `wgn*`） |
+| WAN 接口 | 默认路由口（且未登记为 UCI `network.lan`）+ UCI `network.wan/wan6` 的 `device`/`ifname` |
+| `wan/ppp/pppoe/usb/wwan/rmnet/lte/modem` 前缀 | 典型上行接口命名 |
+| `docker/veth/virbr/tun/tap/zt/tailscale/lxcbr/lxdbr/cni/kube/dummy` 前缀 | 容器/隧道类虚拟接口 |
+| `OperState=DOWN` | 未启用的接口 |
+| 无 IPv4 地址 | 只有回环或 link-local 的接口 |
+
+收录后按**地址所在 /24** 归并去重。由于是排除法，命名即为判别依据：
+
+- 旁路由「默认路由从 LAN 口出」不会把 LAN 误判为 WAN——该口只要登记在 UCI `network.lan` 就保留为 LAN（否则 `LANSubnets()` 返回空，SNAT 规则不会生成）。
+- `br-lan1`、`br-lan2`、`lan_2` 这类多 LAN 命名都会被收录，每个网段生成一条 masquerade 规则。
+- 若把内网口命名成 `wan2`、`usb0`，会被当成 WAN 排除；反向，Docker 自建桥（如 `br-1a2b3c`）不在 `docker` 前缀里，会被当成 LAN 多收一条（多出的规则无害）。
+- 只处理 IPv4；IPv6 内网访问不做 SNAT。
+
+已知限制：网段统一按 /24 归并，LAN 配成 `/16`、`/23` 时只覆盖**地址所在的那个 /24**，其余网段不会被 SNAT，需要把完整网段手工填进 `lan_subnets`。自动探测结果是全机 LAN 的并集，不可按实例挑选；手工填写即关闭自动探测。
+
 ## 5. 自检与自动修复
 
 ### 5.1 三个层次
