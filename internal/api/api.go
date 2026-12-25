@@ -63,6 +63,7 @@ func (s *Server) importInstance(w http.ResponseWriter, r *http.Request) {
 		Config        string   `json:"config"`
 		Name          string   `json:"name"`
 		AllowUpstream bool     `json:"allow_upstream"`
+		UpstreamSnat  *bool    `json:"upstream_snat"`
 		LANViaTunnel  bool     `json:"lan_via_tunnel"`
 		LANSnat       *bool    `json:"lan_snat"`
 		LANSubnets    []string `json:"lan_subnets"`
@@ -74,6 +75,7 @@ func (s *Server) importInstance(w http.ResponseWriter, r *http.Request) {
 	inst, err := s.svc.ImportInstance(body.Config, core.InstanceInput{
 		Name:          body.Name,
 		AllowUpstream: body.AllowUpstream,
+		UpstreamSnat:  body.UpstreamSnat,
 		LANViaTunnel:  body.LANViaTunnel,
 		LANSnat:       body.LANSnat,
 		LANSubnets:    body.LANSubnets,
@@ -388,6 +390,7 @@ type instanceDTO struct {
 	AllowRouter   bool        `json:"allow_router"`
 	Isolate       bool        `json:"isolate"`
 	AllowUpstream bool        `json:"allow_upstream"`
+	UpstreamSnat  bool        `json:"upstream_snat"`
 	LANViaTunnel  bool        `json:"lan_via_tunnel"`
 	LANSnat       bool        `json:"lan_snat"`
 	LANSubnets    []string    `json:"lan_subnets"`
@@ -434,8 +437,9 @@ func toInstanceDTO(i store.Instance) instanceDTO {
 		Name: i.Name, Role: i.Role, Enabled: i.Enabled, ListenPort: i.ListenPort,
 		Address4: i.Address4, Address6: i.Address6, MTU: i.MTU, DNS: i.DNS,
 		Endpoint: i.Endpoint, NAT: i.NAT, AllowRouter: i.AllowRouter, Isolate: i.IsolateClients,
-		AllowUpstream: i.AllowUpstream, LANViaTunnel: i.LANViaTunnel,
-		LANSnat: i.LANSnat, LANSubnets: subnets,
+		AllowUpstream: i.AllowUpstream, UpstreamSnat: i.UpstreamSnatEnabled(),
+		LANViaTunnel: i.LANViaTunnel,
+		LANSnat:      i.LANSnat, LANSubnets: subnets,
 		ClientCount: len(i.Clients), Clients: []clientDTO{},
 		PrivateKey: i.PrivateKey, Peer: i.Peer,
 		LastHandshakeSec: -1,

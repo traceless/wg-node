@@ -48,6 +48,7 @@ type InstanceInput struct {
 	AllowRouter   *bool       `json:"allow_router"`
 	Isolate       bool        `json:"isolate_clients"`
 	AllowUpstream bool        `json:"allow_upstream"`
+	UpstreamSnat  *bool       `json:"upstream_snat"`
 	LANViaTunnel  bool        `json:"lan_via_tunnel"`
 	LANSnat       *bool       `json:"lan_snat"`
 	LANSubnets    []string    `json:"lan_subnets"`
@@ -388,6 +389,7 @@ func (s *Service) CreateInstance(in InstanceInput) (inst store.Instance, err err
 			MTU:           mtu,
 			DNS:           in.DNS,
 			AllowUpstream: in.AllowUpstream,
+			UpstreamSnat:  in.UpstreamSnat,
 			LANViaTunnel:  in.LANViaTunnel,
 			LANSnat:       resolveLANSnat(in.LANSnat, in.LANViaTunnel),
 			LANSubnets:    subs,
@@ -647,6 +649,7 @@ func (s *Service) UpdateInstance(name string, in InstanceInput) (updated store.I
 			// 客户端角色：两个方向的内网访问开关互相独立
 			if i.Role == "client" {
 				i.AllowUpstream = in.AllowUpstream
+				i.UpstreamSnat = in.UpstreamSnat
 				i.LANViaTunnel = in.LANViaTunnel
 				i.LANSnat = resolveLANSnat(in.LANSnat, in.LANViaTunnel)
 				// 留空表示自动探测；探测结果不落盘，应用时按当前接口重算。
@@ -1046,7 +1049,11 @@ func (s *Service) syncFirewall() error {
 	if subs := wg.LANSubnets(); len(subs) > 0 {
 		for idx := range cfg.Instances {
 			inst := &cfg.Instances[idx]
-			if inst.Role == "client" && inst.LANViaTunnel && len(inst.LANSubnets) == 0 {
+			if inst.Role != "client" || len(inst.LANSubnets) > 0 {
+				continue
+			}
+			// 出方向（LAN 经隧道）与入方向（上级访问内网自动 SNAT）都需要本机 LAN 网段。
+			if inst.LANViaTunnel || (inst.AllowUpstream && inst.UpstreamSnatEnabled()) {
 				inst.LANSubnets = subs
 			}
 		}

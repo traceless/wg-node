@@ -84,6 +84,9 @@ type Instance struct {
 	AllowLANLegacy bool `json:"allow_lan,omitempty"`
 	// AllowUpstream 允许上级节点主动访问本机 LAN（入方向，隧道→lan）。
 	AllowUpstream bool `json:"allow_upstream"`
+	// UpstreamSnat 在上级访问本机内网时把源地址改写为本机 LAN 地址。
+	// 留空表示默认开启，只有显式关闭才落 false。
+	UpstreamSnat *bool `json:"upstream_snat,omitempty"`
 	// LANViaTunnel 允许本机 LAN 的流量经隧道出网（出方向，lan→隧道）。
 	LANViaTunnel bool `json:"lan_via_tunnel"`
 	// LANSnat 在 LAN 流量出隧道时做源地址转换，对端无需知道本机 LAN 网段。
@@ -93,6 +96,9 @@ type Instance struct {
 	Clients    []Client `json:"clients,omitempty"`
 	Peer       *Peer    `json:"peer,omitempty"`
 }
+
+// UpstreamSnatEnabled 表示「上级访问本机内网时自动 SNAT」是否生效，未显式设置时默认开启。
+func (i Instance) UpstreamSnatEnabled() bool { return i.UpstreamSnat == nil || *i.UpstreamSnat }
 
 // Config 是磁盘上的完整配置。
 type Config struct {

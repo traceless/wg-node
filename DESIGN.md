@@ -229,6 +229,7 @@ table inet wg_node {
     chain postrouting{
         ip saddr 10.8.0.0/24 oifname != "wgn0" masquerade              # 服务端 NAT
         ip saddr <LAN 网段> oifname "wgn1" masquerade                  # 客户端模式：LAN 走隧道
+        ip saddr <隧道地址>/32 ip daddr <LAN 网段> masquerade           # 客户端模式：上级访问内网
     }
 }
 ```
@@ -239,6 +240,11 @@ table inet wg_node {
   当前接口重算，排除默认路由接口（WAN）与容器/虚拟接口（docker/veth/tun/tap…），且结果
   **不落盘**，避免网段变化后规则滞后。是否走隧道由 peer 的 `AllowedIPs` 决定，该开关只
   影响源地址是否改写；`allow_router` 语义此时表示「是否接受来自隧道对端访问本机」。
+- 客户端角色反方向：`allow_upstream`（「允许上级访问本机与内网」）开启且 `upstream_snat`
+  未关闭时，追加 `<隧道地址>/32 → <LAN 网段> masquerade`，把上级访问本机内网的源地址改写为
+  本机 LAN 地址。旁路由形态下内网主机的网关不是本机，没有隧道网段回程路由，缺少这条规则
+  就表现为「能 ping 通旁路由、ping 不通同网段主路由」。主路由模式下回程天然经过隧道，该规则
+  冗余但无害；`upstream_snat` 默认开启，可显式关闭改由上游加静态路由。
 - 不使用 zone 级 `masq`：zone masq 按出接口无条件改写源地址，会把「隧道进来又转发出去」
   的流量一起改写，无法按源网段精确控制；独立表里的显式规则还可带 comment 便于排障。
 

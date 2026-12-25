@@ -39,7 +39,7 @@ func desiredSections(cfg *store.Config) map[string]map[string]string {
 		sec := zonePrefix + i.Name
 		zone := zonePrefix + i.Name
 		input := "REJECT"
-		// 客户端节点开启「允许上级访问本机内网」时，上级还要能访问本机自身地址，
+		// 客户端节点开启「允许上级访问本机与内网」时，上级还要能访问本机自身地址，
 		// 因此 input 也要放行，否则访问 LAN 地址会命中 input 链被 REJECT。
 		if i.AllowRouter || (i.Role == "client" && i.AllowUpstream) {
 			input = "ACCEPT"
@@ -228,7 +228,7 @@ func GenerateOpenWRT(cfg *store.Config) string {
 	var b strings.Builder
 	b.WriteString("table inet wg_node\ndelete table inet wg_node\n")
 
-	iso, nat, lanNat := false, false, false
+	iso, nat, lanNat, upNat := false, false, false, false
 	for _, i := range active(cfg) {
 		if i.IsolateClients {
 			iso = true
@@ -239,8 +239,11 @@ func GenerateOpenWRT(cfg *store.Config) string {
 		if i.Role == "client" && i.LANViaTunnel && i.LANSnat && len(i.LANSubnets) > 0 {
 			lanNat = true
 		}
+		if upstreamSnatSource(i) != "" && len(i.LANSubnets) > 0 {
+			upNat = true
+		}
 	}
-	if !iso && !nat && !lanNat {
+	if !iso && !nat && !lanNat && !upNat {
 		return b.String()
 	}
 
@@ -257,7 +260,7 @@ func GenerateOpenWRT(cfg *store.Config) string {
 		}
 		b.WriteString("\t}\n")
 	}
-	if nat || lanNat {
+	if nat || lanNat || upNat {
 		b.WriteString("\tchain postrouting {\n")
 		b.WriteString("\t\ttype nat hook postrouting priority srcnat; policy accept;\n")
 		for _, i := range active(cfg) {
@@ -280,6 +283,20 @@ func GenerateOpenWRT(cfg *store.Config) string {
 					continue
 				}
 				fmt.Fprintf(&b, "\t\tip saddr %s oifname \"%s\" masquerade comment \"%s LAN 出隧道\"\n", sub, i.Name, i.Name)
+			}
+		}
+		// 客户端角色：上级访问本机内网时把源地址改写为本机 LAN 地址，
+		// 否则内网主机（主路由、旁路由同网段主机）没有隧道网段的回程路由。
+		for _, i := range active(cfg) {
+			src := upstreamSnatSource(i)
+			if src == "" {
+				continue
+			}
+			for _, sub := range i.LANSubnets {
+				if _, _, err := net.ParseCIDR(sub); err != nil {
+					continue
+				}
+				fmt.Fprintf(&b, "\t\tip saddr %s ip daddr %s masquerade comment \"%s 上级访问内网\"\n", src, sub, i.Name)
 			}
 		}
 		b.WriteString("\t}\n")

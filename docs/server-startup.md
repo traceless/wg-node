@@ -113,7 +113,7 @@ config forwarding 'lan_to_wg_node_wgn1'
     option dest 'wg_node_wgn1'
 ```
 
-所有角色都生成 `wg_node_wgn1_to_wan` 与 `lan_to_wg_node_wgn1`：出方向（LAN → 隧道）永久放行，LAN 是否走隧道完全由路由决定，避免“路由进隧道、防火墙丢弃”造成的断网。`wg_node_wgn1_to_lan`（入方向，隧道 → LAN）仍由「允许访问内网 / 允许上级访问本机内网」控制。
+所有角色都生成 `wg_node_wgn1_to_wan` 与 `lan_to_wg_node_wgn1`：出方向（LAN → 隧道）永久放行，LAN 是否走隧道完全由路由决定，避免“路由进隧道、防火墙丢弃”造成的断网。`wg_node_wgn1_to_lan`（入方向，隧道 → LAN）仍由「允许访问内网 / 允许上级访问本机与内网」控制。
 
 ### 4.2 非 OpenWrt（nft）
 
@@ -141,6 +141,23 @@ chain postrouting {
 ```
 
 `ip_forward` 只在“服务端开启 NAT”或“客户端开启 LAN 经隧道”时置 1。
+
+### 4.3 客户端角色的两个方向
+
+客户端实例的入向开关是 `allow_upstream`（「允许上级访问本机与内网」），它同时决定两件事：
+
+- **input**：开启后上级可访问本机自身地址，包括 LuCI/SSH 等管理端口；关闭时只放行 `established,related`，其余 `reject`（非 OpenWrt 下表现为上级 ping 本机隧道地址收到 ICMP port unreachable）。
+- **forward**：开启后才生成 `wg_node_<实例> → lan` 转发，上级才能访问本机内网主机。
+
+放行不等于能回包，所以配套还有 `upstream_snat`（「上级访问本机内网时自动 SNAT」，默认开启）：在 `allow_upstream` 开启时追加
+
+```
+ip saddr <本机隧道地址>/32 ip daddr <本机 LAN 网段> masquerade
+```
+
+把源地址改写为本机 LAN 地址。规则只匹配「本机隧道地址 → 本机 LAN 网段」，不影响 LAN 出隧道那条 `lan_snat` 规则，也不给 zone 开 `masq`（zone masq 会把“隧道进来又转发出去”的流量一起改写）。
+
+为什么需要：内网主机收到源为隧道地址的包，回包时若没有 `10.x` 回程路由就走默认网关丢弃。**主路由模式**下内网主机的网关就是本机，回程天然经过隧道，SNAT 属于冗余但无害（代价是内网看到的源地址是本机 LAN 地址）；**旁路由模式**（本机 LAN 与主路由同网段、网关指向主路由）必须靠它，或改由主路由加静态路由 `10.8.0.0/24 → 本机 LAN 地址` 并关闭本开关。手工等效配置见 [peer-openwrt-setup.md](peer-openwrt-setup.md) 第 6 节。
 
 ## 5. 自检与自动修复
 
